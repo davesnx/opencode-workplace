@@ -1,0 +1,7 @@
+id = "workplace"
+name = "Workplace"
+description = "Browse plans, their tasks, and project notes."
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+capabilities = ["server-rpc"]
