@@ -4,7 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { list, open } from "./documents.ts"
-import { decodeList, decodeOpen } from "./validation.ts"
+import * as protocol from "./protocol.ts"
+
+function success<T>(result: protocol.Result<T>): T {
+  if (!result.ok) throw new Error(result.error)
+  return result.value
+}
 
 const plan = ".workplace/plans/example_PLAN.md"
 const task = ".workplace/tasks/01-example.md"
@@ -13,9 +18,10 @@ const base = { title: "Example", task: false, special: false, parent: "", state:
 const child = { ...base, task: true, path: task, parent: plan, title: "Child" }
 
 test("rejects non-JSON parent titles, invalid steps and mismatched paths", () => {
-  expect(() => decodeOpen({ ...child, parentTitle: undefined }, task)).toThrow("open.parentTitle")
-  expect(() => decodeOpen({ ...child, steps: [{ done: "false" }] }, task)).toThrow("open.steps[0].done")
-  expect(() => decodeOpen(child, plan)).toThrow("open.path")
+  expect(protocol.parseOpen({ ...child, parentTitle: undefined }, task)).toEqual(protocol.fail("open.parentTitle: expected a string"))
+  expect(protocol.parseOpen({ ...child, steps: [{ done: "false" }] }, task)).toEqual(protocol.fail("open.steps[0].done: expected a boolean"))
+  expect(protocol.parseOpen(child, plan)).toEqual(protocol.fail(`open.path: expected ${plan}`))
+  expect(protocol.parseList({ documents: [], warnings: [], special: ["../secret.md"] }).ok).toBe(false)
 })
 
 test("unreadable and unlinked tasks leave valid documents usable and recover after repair", async () => {
@@ -31,22 +37,25 @@ test("unreadable and unlinked tasks leave valid documents usable and recover aft
     await write(bad, new Uint8Array([255, 254, 65, 0]))
     await write(missing, "# Missing")
     await write(stale, content.replace("example_PLAN", "gone_PLAN"))
-    const result = await list(root)
+    const result = success(await list(root))
+    expect(protocol.parseList(result)).toEqual(protocol.ok(result))
     expect(result.special).toEqual([".workplace/status.md"])
     expect(result.documents[0].tasks.map(t => t.path)).toEqual([task])
     for (const path of [bad, missing, stale]) expect(result.warnings.join()).toContain(path)
-    const opened = await open(root, plan)
+    const opened = success(await open(root, plan))
     expect(opened.warnings).toEqual(result.warnings)
     expect(opened).toStrictEqual(JSON.parse(JSON.stringify(opened)))
-    await expect(open(root, bad)).rejects.toThrow()
+    expect(protocol.parseOpen(opened, plan)).toEqual(protocol.ok(opened))
+    expect(await open(root, bad)).toEqual(protocol.fail(`${bad}: Invalid UTF-8`))
+    expect(await open(root, "../secret.md")).toEqual(protocol.fail("Document unavailable. Refresh Workplace."))
     for (const path of [bad, missing, stale]) await write(path, content)
-    expect((await list(root)).warnings).toEqual([])
-    expect((await open(root, plan)).tasks).toHaveLength(4)
+    expect(success(await list(root)).warnings).toEqual([])
+    expect(success(await open(root, plan)).tasks).toHaveLength(4)
     await write(plan, "# Renamed")
-    expect((await open(root, task)).parentTitle).toBe("Renamed")
+    expect(success(await open(root, task)).parentTitle).toBe("Renamed")
     await rm(join(root, plan))
-    expect((await open(root, task)).parentTitle).toBeUndefined()
-    expect((await open(root, task)).warnings).toHaveLength(1)
+    expect(success(await open(root, task)).parentTitle).toBeUndefined()
+    expect(success(await open(root, task)).warnings).toHaveLength(1)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -62,11 +71,12 @@ test("the terminal picker reloads after reading and returns home if the plan dis
   const run = mock()
   plugin.setup({
     location: {},
+    data: { location: { default: () => ({}) } },
     keymap: { layer: (layer: () => { commands: { run: () => Promise<void> }[] }) => run.mockImplementation(layer().commands[0].run) },
     client: { rpc: { call: async ({ method, input }: { method: string; input: { path?: string } }) => {
       const doc = { ...base, path: plan, tasks: [{ ...child, state }] }
       if (method === "list") return { output: { documents: removed ? [] : [doc], special: [".workplace/status.md"], warnings: [] } }
-      if (removed) throw new Error("Document unavailable")
+      if (removed) return { output: protocol.fail("Document unavailable") }
       return { output: input.path === plan ? doc : child }
     } } },
     ui: {
@@ -114,8 +124,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const runtime = { wait: async () => 0, spawn: (f: () => Promise<void>) => { job = f() } }
   const src = await Bun.file(join(import.meta.dir, "init.ts")).text()
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("plugin.defineWindow")))
-  new Function("plugin", "task", "ui", "decodeList", "decodeOpen", js)(
-    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, decodeList, decodeOpen,
+  new Function("plugin", "task", "ui", "protocol", js)(
+    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol,
   )
   const view = panel.mock.calls[0][0]
   const render = () => view.render({ Memo: (_: string, __: string, f: () => unknown) => f(), Handler: (f: unknown) => f }, {}).flat(Infinity)
@@ -147,24 +157,32 @@ test("shared watchers recover both subscribers and cancel retries on disposal", 
   const define = (plugin: unknown) => plugin
   mock.module("@opencode/plugin", () => ({ Plugin: { define } }))
   mock.module("@opencode/plugin/rpc", () => ({ Rpc: { define } }))
-  const error = mock()
-  const watcher = { close: mock(), on: error }
-  const watch = spyOn(fs, "watch").mockImplementation(mock(() => watcher))
+  const watch = spyOn(fs, "watch")
+  function loseWatcher(index: number) {
+    const result = watch.mock.results[index]
+    if (result.type !== "return") throw new Error("Expected a watcher")
+    result.value.emit("error", new Error("lost watcher"))
+  }
   const log = spyOn(console, "error").mockImplementation(() => {})
   const dispose: (() => void)[] = []
   try {
     const { default: plugin } = await import("./server.ts")
     const notifications: string[] = []
     for (const name of ["one", "two"]) {
-      const register = mock(() => ({ events: { emit: async () => notifications.push(name) } }))
+      const register = mock(async (_spec: unknown, _methods: import("@opencode/plugin").Methods) =>
+        ({ events: { emit: async () => notifications.push(name) } }))
       dispose.push(await plugin.setup({ location: { directory: import.meta.dir }, rpc: { register } }))
-      await register.mock.calls[0][1].list()
+      const methods = register.mock.calls[0][1]
+      expect(await methods.open({ path: false })).toEqual(protocol.fail("Invalid path"))
+      expect(protocol.parseList(await methods.list()).ok).toBe(true)
+      const unavailable = await methods.open({ path: "../outside.md" })
+      expect(protocol.parseOpen(unavailable, "../outside.md")).toEqual(protocol.fail("Document unavailable. Refresh Workplace."))
     }
     expect(watch).toHaveBeenCalledTimes(1)
-    error.mock.calls[0][1](new Error("lost watcher"))
+    loseWatcher(0)
     await Bun.sleep(320)
     expect(notifications).toEqual(["one", "two"])
-    error.mock.calls[1][1](new Error("lost watcher"))
+    loseWatcher(1)
     for (const close of dispose.splice(0)) close()
     await Bun.sleep(560)
     expect(watch).toHaveBeenCalledTimes(2)

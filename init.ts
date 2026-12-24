@@ -1,7 +1,7 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import type { Document, OpenDocument, Summary } from "./documents.ts"
-import { decodeList, decodeOpen } from "./validation.ts"
+import type { Document, OpenDocument, Summary } from "./protocol.ts"
+import * as protocol from "./protocol.ts"
 
 export default plugin.defineWindow(ctx => {
   const layout = ctx.GetService("Layout")
@@ -20,58 +20,61 @@ export default plugin.defineWindow(ctx => {
   let dirty = false
   let collapsed: Record<string, boolean> = {}
 
-  async function load(path?: string) {
+  async function fetchPage(id: number, path?: string) {
     const route = app.Route()
+    const directory = route.directory || ctx.GetService("Composer").Directory()
+    if (!directory) return protocol.fail("Open a project to view Workplace.")
+    const method = path ? "open" : "list"
+    const input = path ? { path } : {}
+    const options = { directory, server: route.server }
+    let status = "unknown"
+    try {
+      for (const delay of [0, 0.1, 0.25, 0.5, 1, 2]) {
+        if (delay) await task.wait(delay)
+        if (id !== request) return
+        const res = await server.RpcAsync("workplace", method, input, options)
+        if (id !== request) return
+        const json = protocol.object(res.json) ? res.json : {}
+        if (res.ok) return path ? protocol.parseOpen(json.output, path) : protocol.parseList(json.output)
+        if (json.type !== "rpc.unavailable" && res.error !== "RPC is unavailable: workplace") {
+          return protocol.fail(typeof json.message === "string" ? json.message : res.error || "Could not load Workplace.")
+        }
+        if (!delay) {
+          const plugins = await server.RequestAsync("GET", "/api/plugin", undefined, options)
+          if (protocol.object(plugins.json) && Array.isArray(plugins.json.data)) {
+            const entries: unknown[] = plugins.json.data
+            const entry = entries.find(item => protocol.object(item) && item.id === "workplace")
+            status = protocol.object(entry) && protocol.object(entry.state) && typeof entry.state.status === "string"
+              ? entry.state.status : "not listed"
+          }
+        }
+      }
+      return protocol.fail(`Workplace RPC unavailable (${method}).\nDirectory: ${directory}\nServer plugin: ${status}`)
+    } catch (err) {
+      return protocol.fail(protocol.message(err))
+    }
+  }
+
+  async function load(path?: string) {
     const id = ++request
     busy = true
     failure = undefined
     changed.Fire()
-    try {
-      const directory = route.directory || ctx.GetService("Composer").Directory()
-      if (!directory) throw new Error("Open a project to view Workplace.")
-      const method = path ? "open" : "list"
-      const input = path ? { path } : {}
-      const options = { directory, server: route.server }
-      let res = await server.RpcAsync("workplace", method, input, options)
-      const unavailable = () => !res.ok && (res.json?.type === "rpc.unavailable" || res.error === "RPC is unavailable: workplace")
-      if (id === request && unavailable()) {
-        const plugins = await server.RequestAsync("GET", "/api/plugin", undefined, options)
-        for (const delay of [0.1, 0.25, 0.5, 1, 2]) {
-          if (id !== request) return
-          await task.wait(delay)
-          if (id !== request) return
-          res = await server.RpcAsync("workplace", method, input, options)
-          if (!unavailable()) break
-        }
-        if (unavailable()) {
-          const entries = plugins.json?.data
-          const status = Array.isArray(entries)
-            ? entries.find(item => item.id === "workplace")?.state?.status ?? "not listed"
-            : "unknown"
-          throw new Error(`Workplace RPC unavailable (${method}).\nDirectory: ${directory}\nServer plugin: ${status}`)
-        }
-      }
-      if (id !== request) return
-      if (!res.ok) throw new Error(res.json?.message || res.error || "Could not load Workplace.")
-      if (path) {
-        selected = decodeOpen(res.json?.output, path)
-        warnings = selected.warnings
-      } else {
-        const data = decodeList(res.json?.output)
+    const result = await fetchPage(id, path)
+    if (id !== request || !result) return
+    if (!result.ok) {
+      failure = { path, message: result.error }
+    } else {
+      warnings = result.value.warnings
+      if ("documents" in result.value) {
         selected = undefined
-        documents = data.documents
-        special = data.special
-        warnings = data.warnings
-      }
-    } catch (err) {
-      if (id === request) failure = { path, message: err instanceof Error ? err.message : String(err) }
-    } finally {
-      if (id === request) {
-        busy = false
-        changed.Fire()
-        if (dirty && visible) refresh()
-      }
+        documents = result.value.documents
+        special = result.value.special
+      } else selected = result.value
     }
+    busy = false
+    changed.Fire()
+    if (dirty && visible) refresh()
   }
 
   function refresh() {
@@ -99,8 +102,10 @@ export default plugin.defineWindow(ctx => {
     if (!visible) return
     const directory = app.Route().directory || ctx.GetService("Composer").Directory()
     if (event.directory && event.directory !== directory) return
-    const paths = event.data?.paths ?? event.data?.data?.paths
-    if (!failure && !busy && selected && paths?.length && !paths.includes(selected.path) && !paths.includes(selected.parent) &&
+    const data = protocol.object(event.data) ? event.data : {}
+    const parsed = protocol.strings(data.paths ?? (protocol.object(data.data) ? data.data.paths : undefined), "paths")
+    const paths = parsed.ok ? parsed.value : []
+    if (!failure && !busy && selected && paths.length && !paths.includes(selected.path) && !paths.includes(selected.parent) &&
       (selected.task || selected.special || !paths.some(path => path.startsWith(".workplace/tasks/")))) return
     refresh()
   })
@@ -131,15 +136,15 @@ export default plugin.defineWindow(ctx => {
       try {
         return draw(view, props)
       } catch (err) {
-        return problem(view, selected?.path, err instanceof Error ? err.message : String(err))
+        return problem(view, selected?.path, protocol.message(err))
       }
     },
   })
 
-  function problem(view, path: string | undefined, message: string) {
+  function problem(view: View, path: string | undefined, message: string) {
     return ui.col({ pad: 16, gap: 12, h: "full", scrollY: true }, [
       ui.text(path ? "There has been a problem with opening this file." : "There has been a problem loading Workplace.", {
-        size: 16, bold: true, wrap: true,
+        size: 16, weight: "bold", wrap: true,
       }),
       ...(path ? [ui.text(path, { color: "text-weak", size: 12, wrap: true })] : []),
       ui.code({ content: message, wrap: true, maxLines: 18 }),
@@ -150,7 +155,7 @@ export default plugin.defineWindow(ctx => {
     ])
   }
 
-  function draw(view, props) {
+  function draw(view: View, props: PanelProps) {
     return view.Memo("workplace", `${props.sessionId}:${changed.Version()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
@@ -182,14 +187,14 @@ export default plugin.defineWindow(ctx => {
             ui.row({ ...titleRow, gap: 4, minW: 180 }, [
               ui.row({
                 role: "button", label: "Workplace", focusable: true, cursor: "pointer",
-                hover: "surface-base-hover", radius: 4, disabled: busy,
+                hover: "surface-hover", radius: 4, disabled: busy,
                 onPress: view.Handler(() => load()),
               }, [ui.text("Workplace", { size: headerSize })]),
               ui.text("/", { size: headerSize, color: "text-weak" }),
               ...(parent ? [
                 ui.row({
                   role: "button", label: parent, focusable: true, cursor: "pointer",
-                  maxW: 160, minW: 0, shrink: true, hover: "surface-base-hover", radius: 4, disabled: busy,
+                  maxW: 160, minW: 0, shrink: true, hover: "surface-hover", radius: 4, disabled: busy,
                   onPress: view.Handler(() => load(doc.parent)),
                 }, [ui.text(parent, { size: headerSize, minW: 0, shrink: true, truncate: true, help: parent })]),
                 ui.text("/", { size: headerSize, color: "text-weak" }),
@@ -208,10 +213,10 @@ export default plugin.defineWindow(ctx => {
             ])],
         ])
         const filePath = ui.row({
-          role: "button", focusable: true, cursor: "pointer", hover: "surface-base-hover", radius: 4,
+          role: "button", focusable: true, cursor: "pointer", hover: "surface-hover", radius: 4,
           label: `Open ${doc.path} in a new OpenCode tab`, help: doc.absolutePath,
           onPress: view.Handler(() => {
-            workspace.OpenFile(props.sessionId, doc.absolutePath ?? doc.path, { preview: false })
+            workspace.OpenFile(props.sessionId, doc.absolutePath, { preview: false })
           }),
         }, [
           ui.text(doc.path, { size: 12, color: "text-weak", grow: 1, minW: 0, wrap: true }),
@@ -241,7 +246,7 @@ export default plugin.defineWindow(ctx => {
         return ui.row({
           key: item.path, gap: 8, py: item.task ? 10 : 7, px: item.task ? 6 : 8, align: "center", radius: 6,
           role: "button", label: item.title, focusable: true, disabled: busy,
-          cursor: "pointer", hover: "surface-base-hover",
+          cursor: "pointer", hover: "surface-hover",
           onPress: view.Handler(() => { task.spawn(async () => { await load(item.path) }) }),
         }, [
           ...(item.task ? [symbol(statusOf(item))] : []),
@@ -273,7 +278,7 @@ export default plugin.defineWindow(ctx => {
           return [ui.col({ key, gap: 4 }, [
             ui.row({
               role: "button", label: `${closed ? "Expand" : "Collapse"} ${status} (${members.length})`,
-              focusable: true, cursor: "pointer", hover: "surface-base-hover", radius: 6,
+              focusable: true, cursor: "pointer", hover: "surface-hover", radius: 6,
               align: "center", gap: 8, py: 5, pr: 8,
               onPress: view.Handler(() => {
                 collapsed[key] = !collapsed[key]
@@ -281,7 +286,7 @@ export default plugin.defineWindow(ctx => {
               }),
             }, [
               symbol(status),
-              ui.text(status, { size: 13, bold: true, grow: 1, minW: 0, wrap: true }),
+              ui.text(status, { size: 13, weight: "bold", grow: 1, minW: 0, wrap: true }),
               ui.text(String(members.length), { size: 12, color: "text-weak" }),
               ui.icon(closed ? "chevron-right" : "chevron-down", { size: 14, color: "text-weak" }),
             ]),
@@ -304,8 +309,8 @@ export default plugin.defineWindow(ctx => {
           if (doc.body) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
           content.push(ui.col({ px: 16, gap: 12 }, [
             ui.row({ w: "full", mt: 6, align: "center", justify: "between" }, [
-              ui.text("Tasks", { size: 15, bold: true, color: "text-strong" }),
-              ui.text(`${doc.tasks.filter(task => task.done).length}/${doc.tasks.length}`, { size: 15, bold: true, color: "text-strong" }),
+              ui.text("Tasks", { size: 15, weight: "bold", color: "text-strong" }),
+              ui.text(`${doc.tasks.filter(task => task.done).length}/${doc.tasks.length}`, { size: 15, weight: "bold", color: "text-strong" }),
             ]),
             ui.col({ gap: 0 }, doc.tasks.map(row)),
           ]))

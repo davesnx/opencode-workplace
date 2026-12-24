@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { decodeList, decodeOpen } from "./validation.ts"
+import { fail, message, parseList, parseOpen, type Result } from "./protocol.ts"
 
 export default Plugin.define({
   id: "workplace",
@@ -7,36 +7,34 @@ export default Plugin.define({
     const { dialog, toast } = ctx.ui
     async function browse() {
       const location = ctx.location ?? ctx.data.location.default()
-      async function call(method: "list" | "open", input: Record<string, string>): Promise<unknown> {
+      async function call<T>(method: "list" | "open", input: Record<string, string>, parse: (value: unknown) => Result<T>): Promise<Result<T>> {
         for (const delay of [0, 100, 250, 500, 1000, 2000]) {
           if (delay) await new Promise(resolve => setTimeout(resolve, delay))
           try {
             const result = await ctx.client.rpc.call({ rpcID: "workplace", method, input, location })
-            return result.output
+            return parse(result.output)
           } catch (error) {
-            if (delay === 2000 || !(error instanceof Error && error.message.includes("RPC is unavailable: workplace"))) throw error
+            if (!message(error).includes("RPC is unavailable: workplace")) return fail(message(error))
           }
         }
+        return fail("RPC is unavailable: workplace")
       }
       async function read(path: string) {
-        try {
-          return decodeOpen(await call("open", { path }), path)
-        } catch (error) {
-          await dialog.alert({
-            title: "There has been a problem with opening this file.",
-            message: `${path}\n\n${error instanceof Error ? error.message : String(error)}`,
-          })
-        }
-      }
-      function failed(error: unknown) {
-        toast.show({ variant: "error", title: "Workplace", message: error instanceof Error ? error.message : "Could not load Workplace." })
+        const result = await call("open", { path }, output => parseOpen(output, path))
+        if (result.ok) return result.value
+        await dialog.alert({
+          title: "There has been a problem with opening this file.",
+          message: `${path}\n\n${result.error}`,
+        })
       }
       async function warn(warnings: string[] = []) {
         if (warnings.length) await dialog.alert({ title: "Incomplete results · Counts may be partial", message: warnings.join("\n") })
       }
       try {
         while (true) {
-          const { documents, special, warnings } = decodeList(await call("list", {}))
+          const result = await call("list", {}, parseList)
+          if (!result.ok) return toast.show({ variant: "error", title: "Workplace", message: result.error })
+          const { documents, special, warnings } = result.value
           await warn(warnings)
           if (!documents.length && !special.length) {
             if (warnings?.length) return
@@ -79,7 +77,7 @@ export default Plugin.define({
           }
         }
       } catch (error) {
-        failed(error)
+        toast.show({ variant: "error", title: "Workplace", message: message(error) })
       }
     }
     ctx.keymap.layer(() => ({

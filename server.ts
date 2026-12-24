@@ -5,6 +5,7 @@ import { lstatSync, watch, type FSWatcher } from "node:fs"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { list, open } from "./documents.ts"
+import { fail, message, object, ok, type Result } from "./protocol.ts"
 
 async function workplaceRoot(directory: string) {
   try {
@@ -13,12 +14,12 @@ async function workplaceRoot(directory: string) {
       env: { ...process.env, LC_ALL: "C" },
     })
     const [entry, kind] = stdout.split("\0", 2)
-    if (!entry.startsWith("worktree ") || kind === "bare") throw new Error("No main Git checkout for Workplace.")
-    return entry.slice("worktree ".length)
+    if (!entry.startsWith("worktree ") || kind === "bare") return fail("No main Git checkout for Workplace.")
+    return ok(entry.slice("worktree ".length))
   } catch (error) {
     if (error instanceof Error && "stderr" in error && typeof error.stderr === "string" &&
-      error.stderr.startsWith("fatal: not a git repository")) return directory
-    throw error
+      error.stderr.startsWith("fatal: not a git repository")) return ok(directory)
+    return fail(message(error))
   }
 }
 
@@ -46,17 +47,21 @@ function watchWorkplace(root: string, listener: Listener) {
       retry = setTimeout(() => {
         retry = undefined
         if (closed) return
-        try {
-          start()
-        } catch (error) {
-          failed(error)
-          return
-        }
+        if (!start()) return
         for (const notify of listeners) notify([])
       }, delay)
       delay = Math.min(delay * 2, 10000)
     }
-    function start() {
+    function start(): boolean {
+      try {
+        subscribe()
+        return true
+      } catch (error) {
+        failed(error)
+        return false
+      }
+    }
+    function subscribe() {
       const exists = lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
       const current = watch(exists ? folder : root, { recursive: exists, persistent: false }, (_, file) => {
         if (closed || current !== watcher) return
@@ -71,11 +76,7 @@ function watchWorkplace(root: string, listener: Listener) {
           paths.clear()
           if (!changed.length) {
             current.close()
-            try {
-              start()
-            } catch (error) {
-              failed(error)
-            }
+            start()
           }
           for (const notify of listeners) notify(changed)
         }, 100)
@@ -92,11 +93,7 @@ function watchWorkplace(root: string, listener: Listener) {
       watcher?.close()
     } }
     watchers.set(folder, shared)
-    try {
-      start()
-    } catch (error) {
-      failed(error)
-    }
+    start()
   }
   shared.listeners.add(listener)
   return () => {
@@ -126,19 +123,23 @@ export default Plugin.define({
     const notify = (paths: string[]) => {
       registration.events.emit("changed", { paths }).catch(error => console.error("Workplace event failed", error))
     }
-    async function root(): Promise<string> {
-      const path = await workplaceRoot(directory)
+    async function run<T>(operation: (root: string) => Promise<Result<T>>) {
+      const root = await workplaceRoot(directory)
+      if (!root.ok) return root
+      const path = root.value
       if (!disposed && !watchers.get(join(path, ".workplace"))?.listeners.has(notify)) {
         unsubscribe?.()
         unsubscribe = watchWorkplace(path, notify)
       }
-      return path
+      const result = await operation(path)
+      return result.ok ? result.value : result
     }
     const registration = await ctx.rpc.register(rpc, {
-      list: async () => list(await root()),
+      list: () => run(list),
       open: async input => {
-        if (!input || typeof input !== "object" || !("path" in input) || typeof input.path !== "string") throw new Error("Invalid path")
-        return open(await root(), input.path)
+        if (!object(input) || typeof input.path !== "string") return fail("Invalid path")
+        const path = input.path
+        return run(root => open(root, path))
       },
     })
     return () => {

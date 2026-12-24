@@ -1,10 +1,7 @@
 import { readFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
-import { decodeList, decodeOpen } from "./validation.ts"
-
-export type Summary = Omit<ReturnType<typeof parse>, "body">
-export type Document = Summary & { tasks: Summary[] }
-export type OpenDocument = Awaited<ReturnType<typeof open>>
+import type { Dirent } from "node:fs"
+import { fail, message, ok, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
 
 function parse(path: string, text: string) {
   const special = path.split("/").length === 2
@@ -13,7 +10,7 @@ function parse(path: string, text: string) {
   let statusLine = -1
   let parentLine = -1
   let parent = ""
-  let title = path.split("/").pop()!.replace(/(_PLAN)?\.md$/i, "").replace(/-/g, " ")
+  let title = path.slice(path.lastIndexOf("/") + 1).replace(/(_PLAN)?\.md$/i, "").replace(/-/g, " ")
   let state = ""
   let fence = ""
   const lines = text.split(/\r?\n/)
@@ -50,47 +47,59 @@ function parse(path: string, text: string) {
   return { path, title, task, special, parent, state, done, steps, body }
 }
 
-async function entries(directory: string) {
+async function entries(directory: string): Promise<Result<Dirent[]>> {
   try {
-    return await readdir(directory, { withFileTypes: true })
+    return ok(await readdir(directory, { withFileTypes: true }))
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return []
-    throw error
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return ok([])
+    return fail(message(error))
   }
 }
 
-async function paths(root: string) {
+async function paths(root: string): Promise<Result<string[]>> {
   const base = join(root, ".workplace")
-  if (!(await entries(root)).some(entry => entry.name === ".workplace" && entry.isDirectory())) return []
+  const top = await entries(root)
+  if (!top.ok) return top
+  if (!top.value.some(entry => entry.name === ".workplace" && entry.isDirectory())) return ok([])
+  const folders = await entries(base)
+  if (!folders.ok) return folders
   const files: string[] = []
-  for (const folder of await entries(base)) {
+  for (const folder of folders.value) {
     if (folder.isFile() && /^[^.].*\.md$/i.test(folder.name)) files.push(`.workplace/${folder.name}`)
     if (!folder.isDirectory() || !["tasks", "plans"].includes(folder.name)) continue
     const pattern = folder.name === "plans" ? /_PLAN\.md$/i : /\.md$/i
-    for (const file of await entries(join(base, folder.name))) {
+    const children = await entries(join(base, folder.name))
+    if (!children.ok) return children
+    for (const file of children.value) {
       if (file.isFile() && pattern.test(file.name)) files.push(`.workplace/${folder.name}/${file.name}`)
     }
   }
-  return files.sort()
+  return ok(files.sort())
 }
 
 async function read(root: string, path: string) {
-  const bytes = await readFile(join(root, path))
-  const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
-  return parse(path, text)
+  let text: string
+  try {
+    const bytes = await readFile(join(root, path))
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined
+    const reason = code === "ERR_ENCODING_INVALID_ENCODED_DATA" ? "Invalid UTF-8" : code ?? message(error)
+    return fail(`${path}: ${reason}`)
+  }
+  return ok(parse(path, text))
 }
 
 async function summaries(root: string, files: string[], warnings: string[]) {
   const result: Summary[] = []
   for (const path of files) {
-    try {
-      const { body, ...doc } = await read(root, path)
-      result.push(doc)
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && typeof error.code === "string")) throw error
-      const reason = error.code === "ERR_ENCODING_INVALID_ENCODED_DATA" ? "Invalid UTF-8" : error.code
-      warnings.push(`${path}: ${reason}`)
+    const parsed = await read(root, path)
+    if (!parsed.ok) {
+      warnings.push(parsed.error)
+      continue
     }
+    const { body, ...doc } = parsed.value
+    result.push(doc)
   }
   return result
 }
@@ -110,8 +119,10 @@ async function linkedTasks(root: string, files: string[], plans: Set<string>, wa
   return byPlan
 }
 
-export async function list(root: string) {
-  const files = await paths(root)
+export async function list(root: string): Promise<Result<Listing>> {
+  const found = await paths(root)
+  if (!found.ok) return found
+  const files = found.value
   const special = files.filter(path => path.split("/").length === 2)
   const warnings: string[] = []
   const plans = await summaries(root, files.filter(path => path.startsWith(".workplace/plans/")), warnings)
@@ -119,13 +130,17 @@ export async function list(root: string) {
   const documents = plans
     .map(plan => ({ ...plan, tasks: tasks.get(plan.path) ?? [] }))
     .sort((a, b) => Number(a.done) - Number(b.done))
-  return decodeList({ documents, special, warnings })
+  return ok({ documents, special, warnings })
 }
 
-export async function open(root: string, path: string) {
-  const files = await paths(root)
-  if (!files.includes(path)) throw new Error("Document unavailable. Refresh Workplace.")
-  const doc = await read(root, path)
+export async function open(root: string, path: string): Promise<Result<OpenDocument>> {
+  const found = await paths(root)
+  if (!found.ok) return found
+  const files = found.value
+  if (!files.includes(path)) return fail("Document unavailable. Refresh Workplace.")
+  const parsed = await read(root, path)
+  if (!parsed.ok) return parsed
+  const doc = parsed.value
   const warnings: string[] = []
   let parentTitle: string | undefined
   let tasks: Summary[] = []
@@ -136,5 +151,5 @@ export async function open(root: string, path: string) {
     const groups = await linkedTasks(root, files, new Set(files), warnings)
     tasks = groups.get(path) ?? []
   }
-  return decodeOpen({ ...doc, tasks, ...(parentTitle ? { parentTitle } : {}), warnings, absolutePath: join(root, path) }, path)
+  return ok({ ...doc, tasks, ...(parentTitle ? { parentTitle } : {}), warnings, absolutePath: join(root, path) })
 }
