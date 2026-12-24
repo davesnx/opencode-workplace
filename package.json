@@ -1,6 +1,11 @@
 {
   "name": "opencode-workplace",
   "private": true,
+  "exports": {
+    ".": "./server.ts",
+    "./tui": "./tui.ts",
+    "./gui-experimental": "./plugin.toml"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },

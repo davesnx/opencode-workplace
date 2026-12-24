@@ -34,16 +34,16 @@ export default Plugin.define({
         while (true) {
           const result = await call("list", {}, parseList)
           if (!result.ok) return toast.show({ variant: "error", title: "Workplace", message: result.error })
-          const { documents, special, warnings } = result.value
+          const { directory, documents, special, warnings } = result.value
           await warn(warnings)
           if (!documents.length && !special.length) {
             if (warnings?.length) return
-            return dialog.alert({ title: "Workplace", message: "No plans or project notes in .workplace." })
+            return dialog.alert({ title: "Workplace", message: `No plans or project notes in ${directory}.` })
           }
           const path = await dialog.select({
             title: "Workplace",
             options: [
-              ...special.map(path => ({ category: "Project notes", title: path.slice(".workplace/".length).replace(/\.md$/i, ""), value: path })),
+              ...special.map(path => ({ category: "Project notes", title: path.slice(directory.length + 1).replace(/\.md$/i, ""), value: path })),
               ...documents.map(doc => ({
                 category: "Plans",
                 title: doc.title,

@@ -10,6 +10,7 @@ export default plugin.defineWindow(ctx => {
   const workspace = ctx.GetService("Workspace")
   const changed = ctx.CreateSignal()
   let documents: Document[] = []
+  let directory = ".workplace"
   let special: string[] = []
   let warnings: string[] = []
   let selected: OpenDocument | undefined
@@ -69,6 +70,7 @@ export default plugin.defineWindow(ctx => {
       if ("documents" in result.value) {
         selected = undefined
         documents = result.value.documents
+        directory = result.value.directory
         special = result.value.special
       } else selected = result.value
     }
@@ -106,7 +108,7 @@ export default plugin.defineWindow(ctx => {
     const parsed = protocol.strings(data.paths ?? (protocol.object(data.data) ? data.data.paths : undefined), "paths")
     const paths = parsed.ok ? parsed.value : []
     if (!failure && !busy && selected && paths.length && !paths.includes(selected.path) && !paths.includes(selected.parent) &&
-      (selected.task || selected.special || !paths.some(path => path.startsWith(".workplace/tasks/")))) return
+      (selected.task || selected.special || !paths.some(path => path.startsWith(`${selected?.directory}/tasks/`)))) return
     refresh()
   })
   server.Connected.Connect(connected => {
@@ -229,7 +231,7 @@ export default plugin.defineWindow(ctx => {
         controls = ui.row({ gap: 8, align: "center", wrap: true, shrink: false }, [
           ui.row(titleRow, [ui.text("Workplace", { size: headerSize })]),
           ...special.map(path => {
-            const name = path.slice(".workplace/".length)
+            const name = path.slice(directory.length + 1)
             return ui.button({
               icon: `file:${name}`, text: name.replace(/\.md$/i, ""), size: "small", disabled: busy,
               onPress: view.Handler(() => load(path)),
@@ -317,7 +319,7 @@ export default plugin.defineWindow(ctx => {
         }
       } else {
         content.push(ui.text(`Plans · ${documents.length}`, { size: 13, color: "text-weak" }))
-        if (!documents.length && !busy && !warnings.length) content.push(ui.text("No *_PLAN.md files in .workplace/plans."))
+        if (!documents.length && !busy && !warnings.length) content.push(ui.text(`No *_PLAN.md files in ${directory}/plans.`))
         content.push(...groups(documents))
       }
       return ui.col({ h: "full", py: 16, px: doc ? 0 : 16, gap: doc ? 12 : 16 }, [

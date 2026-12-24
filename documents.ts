@@ -1,10 +1,11 @@
 import { readFile, readdir } from "node:fs/promises"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 import type { Dirent } from "node:fs"
 import { fail, message, ok, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
 
-function parse(path: string, text: string) {
-  const special = path.split("/").length === 2
+function parse(path: string, text: string, directory: string) {
+  const special = posix.dirname(path) === directory
+  const task = posix.dirname(path) === `${directory}/tasks`
   const steps: { done: boolean }[] = []
   let titleLine = -1
   let statusLine = -1
@@ -36,12 +37,11 @@ function parse(path: string, text: string) {
       state = field[1]
     }
     const plan = value.match(/^Plan:\s*\.\.\/plans\/([^/]+_PLAN\.md)\s*$/i)
-    if (plan && path.startsWith(".workplace/tasks/") && parentLine === -1) {
+    if (plan && task && parentLine === -1) {
       parentLine = line
-      parent = `.workplace/plans/${plan[1]}`
+      parent = `${directory}/plans/${plan[1]}`
     }
   }
-  const task = path.startsWith(".workplace/tasks/")
   const done = /^(done|complete|completed|closed)$/i.test(state)
   const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine).join("\n").replace(/^(?:[ \t]*\n)+/, "")
   return { path, title, task, special, parent, state, done, steps, body }
@@ -56,28 +56,33 @@ async function entries(directory: string): Promise<Result<Dirent[]>> {
   }
 }
 
-async function paths(root: string): Promise<Result<string[]>> {
-  const base = join(root, ".workplace")
-  const top = await entries(root)
-  if (!top.ok) return top
-  if (!top.value.some(entry => entry.name === ".workplace" && entry.isDirectory())) return ok([])
+async function paths(root: string, directory: string): Promise<Result<string[]>> {
+  let base = root
+  for (const part of directory.split("/")) {
+    const top = await entries(base)
+    if (!top.ok) return top
+    const entry = top.value.find(item => item.name === part)
+    if (!entry) return ok([])
+    if (!entry.isDirectory()) return fail(`Expected a directory: ${join(base, part)}`)
+    base = join(base, part)
+  }
   const folders = await entries(base)
   if (!folders.ok) return folders
   const files: string[] = []
   for (const folder of folders.value) {
-    if (folder.isFile() && /^[^.].*\.md$/i.test(folder.name)) files.push(`.workplace/${folder.name}`)
+    if (folder.isFile() && /^[^.].*\.md$/i.test(folder.name)) files.push(`${directory}/${folder.name}`)
     if (!folder.isDirectory() || !["tasks", "plans"].includes(folder.name)) continue
     const pattern = folder.name === "plans" ? /_PLAN\.md$/i : /\.md$/i
     const children = await entries(join(base, folder.name))
     if (!children.ok) return children
     for (const file of children.value) {
-      if (file.isFile() && pattern.test(file.name)) files.push(`.workplace/${folder.name}/${file.name}`)
+      if (file.isFile() && pattern.test(file.name)) files.push(`${directory}/${folder.name}/${file.name}`)
     }
   }
   return ok(files.sort())
 }
 
-async function read(root: string, path: string) {
+async function read(root: string, path: string, directory: string) {
   let text: string
   try {
     const bytes = await readFile(join(root, path))
@@ -87,13 +92,13 @@ async function read(root: string, path: string) {
     const reason = code === "ERR_ENCODING_INVALID_ENCODED_DATA" ? "Invalid UTF-8" : code ?? message(error)
     return fail(`${path}: ${reason}`)
   }
-  return ok(parse(path, text))
+  return ok(parse(path, text, directory))
 }
 
-async function summaries(root: string, files: string[], warnings: string[]) {
+async function summaries(root: string, files: string[], warnings: string[], directory: string) {
   const result: Summary[] = []
   for (const path of files) {
-    const parsed = await read(root, path)
+    const parsed = await read(root, path, directory)
     if (!parsed.ok) {
       warnings.push(parsed.error)
       continue
@@ -104,8 +109,8 @@ async function summaries(root: string, files: string[], warnings: string[]) {
   return result
 }
 
-async function linkedTasks(root: string, files: string[], plans: Set<string>, warnings: string[]) {
-  const tasks = await summaries(root, files.filter(path => path.startsWith(".workplace/tasks/")), warnings)
+async function linkedTasks(root: string, files: string[], plans: Set<string>, warnings: string[], directory: string) {
+  const tasks = await summaries(root, files.filter(path => path.startsWith(`${directory}/tasks/`)), warnings, directory)
   const byPlan = new Map<string, Summary[]>()
   for (const task of tasks) {
     if (!plans.has(task.parent)) {
@@ -119,37 +124,48 @@ async function linkedTasks(root: string, files: string[], plans: Set<string>, wa
   return byPlan
 }
 
-export async function list(root: string): Promise<Result<Listing>> {
-  const found = await paths(root)
+export async function list(root: string, directory = ".workplace"): Promise<Result<Listing>> {
+  const found = await paths(root, directory)
   if (!found.ok) return found
   const files = found.value
-  const special = files.filter(path => path.split("/").length === 2)
+  const special = files.filter(path => posix.dirname(path) === directory)
   const warnings: string[] = []
-  const plans = await summaries(root, files.filter(path => path.startsWith(".workplace/plans/")), warnings)
-  const tasks = await linkedTasks(root, files, new Set(plans.map(plan => plan.path)), warnings)
+  const plans = await summaries(root, files.filter(path => path.startsWith(`${directory}/plans/`)), warnings, directory)
+  const tasks = await linkedTasks(root, files, new Set(plans.map(plan => plan.path)), warnings, directory)
   const documents = plans
     .map(plan => ({ ...plan, tasks: tasks.get(plan.path) ?? [] }))
     .sort((a, b) => Number(a.done) - Number(b.done))
-  return ok({ documents, special, warnings })
+  return ok({ directory, documents, special, warnings })
 }
 
-export async function open(root: string, path: string): Promise<Result<OpenDocument>> {
-  const found = await paths(root)
+export async function check(root: string, directory: string) {
+  const listing = await list(root, directory)
+  if (!listing.ok) return listing
+  const { warnings, special } = listing.value
+  for (const path of special) {
+    const note = await read(root, path, directory)
+    if (!note.ok) warnings.push(note.error)
+  }
+  return ok({ warnings })
+}
+
+export async function open(root: string, path: string, directory = ".workplace"): Promise<Result<OpenDocument>> {
+  const found = await paths(root, directory)
   if (!found.ok) return found
   const files = found.value
   if (!files.includes(path)) return fail("Document unavailable. Refresh Workplace.")
-  const parsed = await read(root, path)
+  const parsed = await read(root, path, directory)
   if (!parsed.ok) return parsed
   const doc = parsed.value
   const warnings: string[] = []
   let parentTitle: string | undefined
   let tasks: Summary[] = []
   if (doc.task) {
-    if (files.includes(doc.parent)) parentTitle = (await summaries(root, [doc.parent], warnings))[0]?.title
+    if (files.includes(doc.parent)) parentTitle = (await summaries(root, [doc.parent], warnings, directory))[0]?.title
     else warnings.push(doc.parent ? `Plan unavailable: ${doc.parent}` : "Missing or invalid Plan: field")
   } else if (!doc.special) {
-    const groups = await linkedTasks(root, files, new Set(files), warnings)
+    const groups = await linkedTasks(root, files, new Set(files), warnings, directory)
     tasks = groups.get(path) ?? []
   }
-  return ok({ ...doc, tasks, ...(parentTitle ? { parentTitle } : {}), warnings, absolutePath: join(root, path) })
+  return ok({ ...doc, directory, tasks, ...(parentTitle ? { parentTitle } : {}), warnings, absolutePath: join(root, path) })
 }

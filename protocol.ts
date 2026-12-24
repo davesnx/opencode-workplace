@@ -24,8 +24,9 @@ export type Summary = {
   steps: { done: boolean }[]
 }
 export type Document = Summary & { tasks: Summary[] }
-export type Listing = { documents: Document[]; special: string[]; warnings: string[] }
+export type Listing = { directory: string; documents: Document[]; special: string[]; warnings: string[] }
 export type OpenDocument = Document & {
+  directory: string
   body: string
   absolutePath: string
   warnings: string[]
@@ -51,11 +52,20 @@ export function strings(value: unknown, at: string) {
   return array(value, at, (item, key) => typeof item === "string" ? ok(item) : fail(`${key}: expected a string`))
 }
 
-const planPath = /^\.workplace\/plans\/[^/]+_PLAN\.md$/i
-const taskPath = /^\.workplace\/tasks\/[^/]+\.md$/i
-const notePath = /^\.workplace\/[^./][^/]*\.md$/i
+export function parseDirectory(value: unknown): Result<string> {
+  if (value === undefined) return ok(".workplace")
+  if (typeof value !== "string" || !value.split("/").every(part =>
+    /^[a-z0-9_.-][a-z0-9_. -]*$/i.test(part) && !/[. ]$/.test(part) && part.toLowerCase() !== ".git")) {
+    return fail("Workplace path must be a relative directory inside the main checkout.")
+  }
+  return ok(value)
+}
 
-function summary(value: unknown, at: string): Result<Summary> {
+const planPath = /^plans\/[^/]+_PLAN\.md$/i
+const taskPath = /^tasks\/[^/]+\.md$/i
+const notePath = /^[^./][^/]*\.md$/i
+
+function summary(value: unknown, at: string, prefix: string): Result<Summary> {
   if (!object(value)) return fail(`${at}: expected an object`)
   const { path, title, task, special, parent, state, done } = value
   if (typeof path !== "string") return fail(`${at}.path: expected a string`)
@@ -64,21 +74,21 @@ function summary(value: unknown, at: string): Result<Summary> {
   if (typeof parent !== "string") return fail(`${at}.parent: expected a string`)
   if (typeof done !== "boolean") return fail(`${at}.done: expected a boolean`)
   if (typeof task !== "boolean" || typeof special !== "boolean" || (task && special) ||
-      !(task ? taskPath : special ? notePath : planPath).test(path)) {
+      !path.startsWith(prefix) || !(task ? taskPath : special ? notePath : planPath).test(path.slice(prefix.length))) {
     return fail(`${at}.path: inconsistent Workplace document kind`)
   }
-  if (parent && (!task || !planPath.test(parent))) return fail(`${at}.parent: expected a plan path`)
+  if (parent && (!task || !parent.startsWith(prefix) || !planPath.test(parent.slice(prefix.length)))) return fail(`${at}.parent: expected a plan path`)
   const steps = array(value.steps, `${at}.steps`, (step, key) =>
     object(step) && typeof step.done === "boolean" ? ok({ done: step.done }) : fail(`${key}.done: expected a boolean`))
   if (!steps.ok) return steps
   return ok({ path, title, task, special, parent, state, done, steps: steps.value })
 }
 
-function document(value: Record<string, unknown>, at: string): Result<Document> {
-  const doc = summary(value, at)
+function document(value: Record<string, unknown>, at: string, prefix: string): Result<Document> {
+  const doc = summary(value, at, prefix)
   if (!doc.ok) return doc
   const tasks = array(value.tasks, `${at}.tasks`, (item, key) => {
-    const child = summary(item, key)
+    const child = summary(item, key, prefix)
     if (!child.ok) return child
     if (!child.value.task || child.value.parent !== doc.value.path) {
       return fail(`${key}: expected a task belonging to ${doc.value.path}`)
@@ -92,26 +102,31 @@ function document(value: Record<string, unknown>, at: string): Result<Document> 
 export function parseList(value: unknown): Result<Listing> {
   if (!object(value)) return fail("list: expected an object")
   if (typeof value.error === "string") return fail(value.error)
+  const directory = parseDirectory(value.directory)
+  if (!directory.ok) return directory
+  const prefix = `${directory.value}/`
   const documents = array(value.documents, "documents", (item, at) => {
     if (!object(item)) return fail(`${at}: expected an object`)
-    const plan = document(item, at)
+    const plan = document(item, at, prefix)
     if (!plan.ok) return plan
     if (plan.value.task || plan.value.special) return fail(`${at}.path: expected a Workplace plan`)
     return plan
   })
   if (!documents.ok) return documents
   const special = array(value.special, "special", (item, key) =>
-    typeof item === "string" && notePath.test(item) ? ok(item) : fail(`${key}: expected a project note`))
+    typeof item === "string" && item.startsWith(prefix) && notePath.test(item.slice(prefix.length)) ? ok(item) : fail(`${key}: expected a project note`))
   if (!special.ok) return special
   const warnings = strings(value.warnings, "warnings")
   if (!warnings.ok) return warnings
-  return ok({ documents: documents.value, special: special.value, warnings: warnings.value })
+  return ok({ directory: directory.value, documents: documents.value, special: special.value, warnings: warnings.value })
 }
 
 export function parseOpen(value: unknown, path: string): Result<OpenDocument> {
   if (!object(value)) return fail("open: expected an object")
   if (typeof value.error === "string") return fail(value.error)
-  const doc = document(value, "open")
+  const directory = parseDirectory(value.directory)
+  if (!directory.ok) return directory
+  const doc = document(value, "open", `${directory.value}/`)
   if (!doc.ok) return doc
   if (doc.value.path !== path) return fail(`open.path: expected ${path}`)
   const { body, absolutePath } = value
@@ -119,7 +134,7 @@ export function parseOpen(value: unknown, path: string): Result<OpenDocument> {
   if (typeof absolutePath !== "string") return fail("open.absolutePath: expected a string")
   const warnings = strings(value.warnings, "warnings")
   if (!warnings.ok) return warnings
-  const opened: OpenDocument = { ...doc.value, body, absolutePath, warnings: warnings.value }
+  const opened: OpenDocument = { ...doc.value, directory: directory.value, body, absolutePath, warnings: warnings.value }
   if ("parentTitle" in value) {
     if (typeof value.parentTitle !== "string") return fail("open.parentTitle: expected a string")
     opened.parentTitle = value.parentTitle

@@ -1,11 +1,13 @@
-import { Plugin } from "@opencode/plugin"
+import { Plugin, Skill } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { execFile } from "node:child_process"
 import { lstatSync, watch, type FSWatcher } from "node:fs"
 import { join } from "node:path"
+import { readFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { list, open } from "./documents.ts"
-import { fail, message, object, ok, type Result } from "./protocol.ts"
+import { check, list, open } from "./documents.ts"
+import { fail, message, object, ok, parseDirectory, type Result } from "./protocol.ts"
 
 async function workplaceRoot(directory: string) {
   try {
@@ -26,8 +28,8 @@ async function workplaceRoot(directory: string) {
 type Listener = (paths: string[]) => void
 const watchers = new Map<string, { listeners: Set<Listener>; close: () => void }>()
 
-function watchWorkplace(root: string, listener: Listener) {
-  const folder = join(root, ".workplace")
+function watchWorkplace(root: string, directory: string, listener: Listener) {
+  const folder = join(root, directory)
   let shared = watchers.get(folder)
   if (!shared) {
     const listeners = new Set<Listener>()
@@ -62,14 +64,23 @@ function watchWorkplace(root: string, listener: Listener) {
       }
     }
     function subscribe() {
-      const exists = lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() === true
-      const current = watch(exists ? folder : root, { recursive: exists, persistent: false }, (_, file) => {
+      let target = root
+      let missing: string | undefined
+      for (const part of directory.split("/")) {
+        const next = join(target, part)
+        if (!lstatSync(next, { throwIfNoEntry: false })?.isDirectory()) {
+          missing = part
+          break
+        }
+        target = next
+      }
+      const current = watch(target, { recursive: !missing, persistent: false }, (_, file) => {
         if (closed || current !== watcher) return
         delay = 250
-        if (!exists && file && file !== ".workplace") return
+        if (missing && file && file !== missing) return
         const path = file?.replaceAll("\\", "/")
-        if (exists && path && !/^(tasks|plans)(\/[^/]+\.md)?$|^\.workplace$|^[^/.][^/]*\.md$/i.test(path)) return
-        paths.add(exists && path && /\.md$/i.test(path) ? `.workplace/${path}` : "")
+        if (!missing && path && path !== directory.split("/").pop() && !/^(tasks|plans)(\/[^/]+\.md)?$|^[^/.][^/]*\.md$/i.test(path)) return
+        paths.add(!missing && path && /\.md$/i.test(path) ? `${directory}/${path}` : "")
         clearTimeout(timer)
         timer = setTimeout(() => {
           const changed = paths.has("") ? [] : [...paths]
@@ -118,29 +129,65 @@ export default Plugin.define({
   id: "workplace",
   async setup(ctx) {
     const directory = ctx.location.project?.directory ?? ctx.location.directory
+    const configured = parseDirectory(ctx.options?.path)
     let unsubscribe: (() => void) | undefined
     let disposed = false
     const notify = (paths: string[]) => {
       registration.events.emit("changed", { paths }).catch(error => console.error("Workplace event failed", error))
     }
-    async function run<T>(operation: (root: string) => Promise<Result<T>>) {
+    async function run<T>(operation: (root: string, folder: string) => Promise<Result<T>>) {
+      if (!configured.ok) return configured
       const root = await workplaceRoot(directory)
       if (!root.ok) return root
       const path = root.value
-      if (!disposed && !watchers.get(join(path, ".workplace"))?.listeners.has(notify)) {
+      if (!disposed && !watchers.get(join(path, configured.value))?.listeners.has(notify)) {
         unsubscribe?.()
-        unsubscribe = watchWorkplace(path, notify)
+        unsubscribe = watchWorkplace(path, configured.value, notify)
       }
-      const result = await operation(path)
+      const result = await operation(path, configured.value)
       return result.ok ? result.value : result
     }
-    const registration = await ctx.rpc.register(rpc, {
+    const methods = {
       list: () => run(list),
-      open: async input => {
+      open: async (input: unknown) => {
         if (!object(input) || typeof input.path !== "string") return fail("Invalid path")
         const path = input.path
-        return run(root => open(root, path))
+        return run((root, folder) => open(root, path, folder))
       },
+    }
+    const registration = await ctx.rpc.register(rpc, methods)
+    const skill = fileURLToPath(new URL("./skills/workplace/SKILL.md", import.meta.url))
+    const content = await readFile(skill, "utf8")
+    await ctx.skill.transform(editor => {
+      editor.add({
+        id: Skill.ID.make("workplace"),
+        name: Skill.Name.make("workplace"),
+        description: "Use when reading, creating or updating Workplace plans, briefs, specs, local tasks, project notes or progress, including from linked worktrees.",
+        path: Skill.Info.fields.path.make(skill),
+        content: content.replace("{{directory}}", configured.ok ? configured.value : "invalid: check plugin options.path"),
+      })
+    })
+    await ctx.tool.transform(editor => {
+      for (const [name, description] of [
+        ["workplace_list", "List Workplace plans, linked tasks, notes, warnings and the resolved root."],
+        ["workplace_open", "Read a Workplace document using its project-relative path from workplace_list."],
+        ["workplace_check", "Check Workplace plans and tasks for read errors and broken parent links."],
+      ]) {
+        editor.add({
+          name, description,
+          input: { type: "object", additionalProperties: false, ...(name === "workplace_open"
+            ? { properties: { path: { type: "string" } }, required: ["path"] } : { properties: {} }) },
+          execute: async input => {
+            if (name === "workplace_open") return { content: JSON.stringify(await methods.open(input)) }
+            const result = await run(async (root, folder) => {
+              const listing = await (name === "workplace_check" ? check : list)(root, folder)
+              if (!listing.ok) return listing
+              return ok({ root: join(root, folder), ...listing.value })
+            })
+            return { content: JSON.stringify(result) }
+          },
+        })
+      }
     })
     return () => {
       disposed = true

@@ -70,7 +70,21 @@ declare module "@opencode/plugin" {
     list(): Promise<unknown>
     open(input: unknown): Promise<unknown>
   }
+  export const Skill: {
+    ID: { make(value: string): string }
+    Name: { make(value: string): string }
+    Info: { fields: { path: { make(value: string): string } } }
+  }
+  export interface WorkplaceTool {
+    name: string
+    description: string
+    input: object
+    execute(input: unknown): Promise<{ content: string }>
+  }
   interface ServerContext {
+    options?: Record<string, unknown>
+    skill: { transform(edit: (editor: { add(skill: { id: string; name: string; path: string; description: string; content: string }): void }) => void): Promise<unknown> }
+    tool: { transform(edit: (editor: { add(tool: WorkplaceTool): void }) => void): Promise<unknown> }
     location: { directory: string; project?: { directory: string } }
     rpc: {
       register(spec: unknown, methods: Methods): Promise<{

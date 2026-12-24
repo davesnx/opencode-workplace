@@ -3,7 +3,7 @@ import * as fs from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { list, open } from "./documents.ts"
+import { check, list, open } from "./documents.ts"
 import * as protocol from "./protocol.ts"
 
 function success<T>(result: protocol.Result<T>): T {
@@ -155,7 +155,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
 
 test("shared watchers recover both subscribers and cancel retries on disposal", async () => {
   const define = (plugin: unknown) => plugin
-  mock.module("@opencode/plugin", () => ({ Plugin: { define } }))
+  const make = { make: define }
+  mock.module("@opencode/plugin", () => ({ Plugin: { define }, Skill: { ID: make, Name: make, Info: { fields: { path: make } } } }))
   mock.module("@opencode/plugin/rpc", () => ({ Rpc: { define } }))
   const watch = spyOn(fs, "watch")
   function loseWatcher(index: number) {
@@ -171,7 +172,15 @@ test("shared watchers recover both subscribers and cancel retries on disposal", 
     for (const name of ["one", "two"]) {
       const register = mock(async (_spec: unknown, _methods: import("@opencode/plugin").Methods) =>
         ({ events: { emit: async () => notifications.push(name) } }))
-      dispose.push(await plugin.setup({ location: { directory: import.meta.dir }, rpc: { register } }))
+      const tools = new Map<string, import("@opencode/plugin").WorkplaceTool>()
+      dispose.push(await plugin.setup({
+        location: { directory: import.meta.dir }, rpc: { register },
+        skill: { transform: async edit => edit({ add: skill => expect(skill.content).toContain("`.workplace`") }) },
+        tool: { transform: async edit => edit({ add: tool => tools.set(tool.name, tool) }) },
+      }))
+      expect(JSON.parse((await tools.get("workplace_list")!.execute({})).content).root).toBe(join(import.meta.dir, ".workplace"))
+      expect(JSON.parse((await tools.get("workplace_check")!.execute({})).content).warnings).toBeArray()
+      expect(JSON.parse((await tools.get("workplace_open")!.execute({ path: "../outside.md" })).content).ok).toBe(false)
       const methods = register.mock.calls[0][1]
       expect(await methods.open({ path: false })).toEqual(protocol.fail("Invalid path"))
       expect(protocol.parseList(await methods.list()).ok).toBe(true)
@@ -190,5 +199,28 @@ test("shared watchers recover both subscribers and cancel retries on disposal", 
     for (const close of dispose) close()
     watch.mockRestore()
     log.mockRestore()
+  }
+})
+
+test("nested Workplace paths keep plan links and notes inside the configured directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "workplace-"))
+  const directory = "docs/team"
+  try {
+    for (const path of ["", "..", "docs/../team", "/tmp", ".git", "a\\b"]) expect(protocol.parseDirectory(path).ok).toBe(false)
+    await Bun.write(join(root, plan), "# Other")
+    await Bun.write(join(root, directory, "plans/example_PLAN.md"), "# Example")
+    await Bun.write(join(root, directory, "tasks/01-example.md"), content)
+    await Bun.write(join(root, directory, "status.md"), "# Notes")
+    const listing = success(protocol.parseList(success(await list(root, directory))))
+    expect(listing.special).toEqual(["docs/team/status.md"])
+    await Bun.write(join(root, directory, "status.md"), new Uint8Array([255]))
+    expect(success(await check(root, directory)).warnings).toEqual(["docs/team/status.md: Invalid UTF-8"])
+    const path = listing.documents[0].tasks[0].path
+    expect(success(protocol.parseOpen(success(await open(root, path, directory)), path)).parentTitle).toBe("Example")
+    expect((await open(root, plan, directory)).ok).toBe(false)
+    fs.symlinkSync(root, join(root, "escape"))
+    expect((await list(root, "escape/docs")).ok).toBe(false)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
