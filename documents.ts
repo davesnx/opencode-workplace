@@ -1,12 +1,14 @@
 import { readFile, readdir } from "node:fs/promises"
 import { join, posix } from "node:path"
 import type { Dirent } from "node:fs"
-import { fail, message, ok, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
+import { fail, message, ok, pullRequest, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
 
 function parse(path: string, text: string, directory: string) {
   const special = posix.dirname(path) === directory
   const task = posix.dirname(path) === `${directory}/tasks`
   const steps: { done: boolean }[] = []
+  const pullRequests = new Set<string>()
+  const linkLines = new Set<number>()
   let titleLine = -1
   let statusLine = -1
   let parentLine = -1
@@ -29,6 +31,13 @@ function parse(path: string, text: string, directory: string) {
       titleLine = line
       title = value.replace(/^\uFEFF?#\s+/, "").replace(/\s+#+\s*$/, "").trim()
     }
+    if (!special && !task && /^PR:/i.test(value)) {
+      const link = pullRequest(value.slice(3).trim(), path)
+      if (link.ok) {
+        pullRequests.add(link.value)
+        linkLines.add(line)
+      }
+    }
     const match = value.match(/^\s*(?:[-*+]|\d+[.)])\s+\[([ xX])\]\s+.+$/)
     if (match) steps.push({ done: match[1] !== " " })
     const field = value.match(/^(?:[-*+]\s+)?(?:status:|\*\*status:\*\*|\*\*status\*\*:)\s*(\S.*?)\s*$/i)
@@ -43,8 +52,8 @@ function parse(path: string, text: string, directory: string) {
     }
   }
   const done = /^(done|complete|completed|closed)$/i.test(state)
-  const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine).join("\n").replace(/^(?:[ \t]*\n)+/, "")
-  return { path, title, task, special, parent, state, done, steps, body }
+  const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine && !linkLines.has(i)).join("\n").replace(/^(?:[ \t]*\n)+/, "")
+  return { path, title, task, special, parent, state, done, steps, body, pullRequests: [...pullRequests] }
 }
 
 async function entries(directory: string): Promise<Result<Dirent[]>> {

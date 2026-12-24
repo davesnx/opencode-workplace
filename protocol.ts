@@ -22,6 +22,7 @@ export type Summary = {
   state: string
   done: boolean
   steps: { done: boolean }[]
+  pullRequests: string[]
 }
 export type Document = Summary & { tasks: Summary[] }
 export type Listing = { directory: string; documents: Document[]; special: string[]; warnings: string[] }
@@ -65,6 +66,13 @@ const planPath = /^plans\/[^/]+_PLAN\.md$/i
 const taskPath = /^tasks\/[^/]+\.md$/i
 const notePath = /^[^./][^/]*\.md$/i
 
+export function pullRequest(value: unknown, at: string): Result<string> {
+  if (typeof value !== "string" || !/^https:\/\/github\.com\/[a-z0-9-]+\/(?!\.{1,2}\/)[a-z0-9_.-]+\/pull\/[1-9]\d*\/?$/i.test(value)) {
+    return fail(`${at}: expected a GitHub pull request URL`)
+  }
+  return ok(value.replace(/\/$/, ""))
+}
+
 function summary(value: unknown, at: string, prefix: string): Result<Summary> {
   if (!object(value)) return fail(`${at}: expected an object`)
   const { path, title, task, special, parent, state, done } = value
@@ -81,7 +89,10 @@ function summary(value: unknown, at: string, prefix: string): Result<Summary> {
   const steps = array(value.steps, `${at}.steps`, (step, key) =>
     object(step) && typeof step.done === "boolean" ? ok({ done: step.done }) : fail(`${key}.done: expected a boolean`))
   if (!steps.ok) return steps
-  return ok({ path, title, task, special, parent, state, done, steps: steps.value })
+  const links = array(value.pullRequests === undefined ? [] : value.pullRequests, `${at}.pullRequests`, pullRequest)
+  if (!links.ok) return links
+  if ((task || special) && links.value.length) return fail(`${at}: only plans can link pull requests`)
+  return ok({ path, title, task, special, parent, state, done, steps: steps.value, pullRequests: links.value })
 }
 
 function document(value: Record<string, unknown>, at: string, prefix: string): Result<Document> {

@@ -223,8 +223,14 @@ export default plugin.defineWindow(ctx => {
         }, [
           ui.text(doc.path, { size: 12, color: "text-weak", grow: 1, minW: 0, wrap: true }),
         ])
+        const links = doc.pullRequests.map(url => ui.button({
+          text: `PR #${url.slice(url.lastIndexOf("/") + 1)}`, size: "small", help: url,
+          onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
+        }))
         controls = ui.col({ gap: 12, shrink: false }, [
-          ui.col({ px: 16, gap: 5 }, [controls, filePath]),
+          ui.col({ px: 16, gap: 5 }, [controls, links.length
+            ? ui.row({ align: "center", wrap: true, gap: 8 }, [filePath, ...links])
+            : filePath]),
           ui.divider({ w: "full", color: "border-base", opacity: 0.5 }),
         ])
       } else {

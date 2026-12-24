@@ -13,6 +13,7 @@ function success<T>(result: protocol.Result<T>): T {
 
 const plan = ".workplace/plans/example_PLAN.md"
 const task = ".workplace/tasks/01-example.md"
+const pr = "https://github.com/owner/repo/pull/123"
 const content = "# Child\nPlan: ../plans/example_PLAN.md\nStatus: Done"
 const base = { title: "Example", task: false, special: false, parent: "", state: "", done: false, steps: [], tasks: [], warnings: [], body: "Text", absolutePath: "/example" }
 const child = { ...base, task: true, path: task, parent: plan, title: "Child" }
@@ -22,6 +23,7 @@ test("rejects non-JSON parent titles, invalid steps and mismatched paths", () =>
   expect(protocol.parseOpen({ ...child, steps: [{ done: "false" }] }, task)).toEqual(protocol.fail("open.steps[0].done: expected a boolean"))
   expect(protocol.parseOpen(child, plan)).toEqual(protocol.fail(`open.path: expected ${plan}`))
   expect(protocol.parseList({ documents: [], warnings: [], special: ["../secret.md"] }).ok).toBe(false)
+  expect(protocol.parseOpen({ ...base, path: plan, pullRequests: ["https://github.com.example/owner/repo/pull/123"] }, plan).ok).toBe(false)
 })
 
 test("unreadable and unlinked tasks leave valid documents usable and recover after repair", async () => {
@@ -101,10 +103,11 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const signal = { Connect() {}, Fire() {}, Version() { return 1 } }
   const connect = mock()
   const panel = mock()
-  const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }] }
+  const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }], pullRequests: [pr] }
   const note = ".workplace/status.md"
   let broken = true
   const server = {
+    OpenExternal: mock(),
     Route: () => ({ directory: "/project" }), RouteChanged: signal, Connected: signal,
     OnEvent: () => ({ Connect: connect }), RequestAsync: async () => ({}),
     RpcAsync: async (_: string, method: string, input: { path?: string }) => {
@@ -145,7 +148,11 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   for (const key of [plan, task]) {
     render().find((o: { key?: string }) => o.key === key).onPress()
     await job
-    if (key === plan) expect(render()).toContain("100% steps")
+    if (key === plan) {
+      expect(render()).toContain("100% steps")
+      render().find((o: { text?: string }) => o.text === "PR #123").onPress()
+      expect(server.OpenExternal).toHaveBeenCalledWith(pr)
+    } else expect(render()).not.toContainEqual(expect.objectContaining({ text: "PR #123" }))
   }
   title = "Renamed"
   connect.mock.calls[0][0]({ data: { paths: [plan] } })
@@ -208,10 +215,13 @@ test("nested Workplace paths keep plan links and notes inside the configured dir
   try {
     for (const path of ["", "..", "docs/../team", "/tmp", ".git", "a\\b"]) expect(protocol.parseDirectory(path).ok).toBe(false)
     await Bun.write(join(root, plan), "# Other")
-    await Bun.write(join(root, directory, "plans/example_PLAN.md"), "# Example")
+    const body = `PR: pending\n\`\`\`\nPR: ${pr}4\n\`\`\``
+    await Bun.write(join(root, directory, "plans/example_PLAN.md"), `# Example\nPR: ${pr}\nPR: ${pr}/\nPR: ${pr}5\n\n${body}`)
     await Bun.write(join(root, directory, "tasks/01-example.md"), content)
     await Bun.write(join(root, directory, "status.md"), "# Notes")
     const listing = success(protocol.parseList(success(await list(root, directory))))
+    expect(listing.documents[0].pullRequests).toEqual([pr, `${pr}5`])
+    expect(success(await open(root, listing.documents[0].path, directory)).body).toBe(body)
     expect(listing.special).toEqual(["docs/team/status.md"])
     await Bun.write(join(root, directory, "status.md"), new Uint8Array([255]))
     expect(success(await check(root, directory)).warnings).toEqual(["docs/team/status.md: Invalid UTF-8"])

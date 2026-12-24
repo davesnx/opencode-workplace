@@ -59,7 +59,7 @@ export default Plugin.define({
             if (!doc) break
             await warn(doc.warnings)
             if (!doc.tasks.length) {
-              await dialog.alert({ title: doc.title, message: doc.body })
+              await dialog.alert({ title: doc.title, message: [...doc.pullRequests, doc.body].join("\n") })
               break
             }
             const selected = await dialog.select({
@@ -73,7 +73,7 @@ export default Plugin.define({
             const item = selected === path ? doc : await read(selected)
             if (!item) continue
             if (item !== doc) await warn(item.warnings)
-            await dialog.alert({ title: item.title, message: item.body })
+            await dialog.alert({ title: item.title, message: [...item.pullRequests, item.body].join("\n") })
           }
         }
       } catch (error) {

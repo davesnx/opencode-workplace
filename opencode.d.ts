@@ -17,6 +17,7 @@ interface WorkplaceSignal<T> { Connect(callback: (value: T) => void): void }
 interface WorkplaceRoute { directory?: string; server?: string }
 interface WorkplaceResponse { ok: boolean; json?: unknown; error?: string }
 interface WorkplaceServices {
+  System: { OpenExternal(url: string): void }
   Layout: { OpenPanel(id: string): void }
   Composer: { Directory(): string | undefined }
   App: { Route(): WorkplaceRoute; RouteChanged: WorkplaceSignal<void> }

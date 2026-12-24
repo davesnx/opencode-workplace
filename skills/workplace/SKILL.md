@@ -16,6 +16,10 @@ Read the original Markdown before editing. The viewer strips metadata.
 - Create a planning document only on request. Keep the same file as scope
   changes. Use `plans/<slug>_PLAN.md`, `plans/<slug>_BRIEF.md` or
   `plans/<slug>_SPEC.md`. Only `*_PLAN.md` appears in the plans list.
+- When a pull request implements a plan, add its full GitHub URL below the
+  plan title as `PR: https://github.com/owner/repo/pull/123`. Use one line
+  per PR. Keep existing links and skip duplicates. Omit the field until a
+  PR exists.
 - Give each local task one existing parent plan. Ask before creating a
   missing plan. Use `tasks/<NN>-<slug>.md` with the next available number
   after the highest existing task, including unlinked files.
