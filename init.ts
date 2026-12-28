@@ -374,10 +374,11 @@ export default plugin.defineWindow(ctx => {
                 }, [
                   ui.icon("branch", { size: 15, color: "#818cf8" }),
                   ui.text(title, { size: 14, grow: 1, minW: 0, truncate: true, help: title }),
-                  ui.text(`#${number}`, { size: 13, color: "text-weak", shrink: false }),
+                  ui.text(`#${number}`, { size: 13, color: "text-weak", shrink: false, pr: 4 }),
                 ]),
                 ui.iconButton({
-                  icon: "arrow-up-right", size: "small", label: `Open ${owner}/${repo} #${number} in default browser`,
+                  icon: "arrow-up-right", size: "small", color: "text-weak", cursor: "pointer",
+                  label: `Open ${owner}/${repo} #${number} in default browser`,
                   help: "Open in default browser",
                   onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
                 }),
