@@ -391,6 +391,7 @@ export default plugin.defineWindow(ctx => {
           if (doc.body || doc.tasks.length) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
         }
         if (doc.body) {
+          const root = doc.absolutePath.slice(0, -doc.path.length)
           const resolve = (href: string) => {
             if (/^https?:\/\/[^\s]+$/i.test(href)) return href
             if (!href || /^[\/#]/.test(href) || /[:\\\x00-\x1f]/.test(href)) return
@@ -401,15 +402,29 @@ export default plugin.defineWindow(ctx => {
                 parts.pop()
               } else if (part && part !== ".") parts.push(part)
             }
-            return doc.absolutePath.slice(0, -doc.path.length) + parts.join("/")
+            return root + parts.join("/")
           }
           content.push(doc.blocks ? markdown({
             blocks: doc.blocks, components, resolve,
             onLink: href => {
               const target = resolve(href)
               if (!target) return
-              if (/^https?:\/\//i.test(target)) ctx.GetService("System").OpenExternal(target)
-              else workspace.OpenFile(props.sessionId, target, { preview: true })
+              if (/^https?:\/\//i.test(target)) return ctx.GetService("System").OpenExternal(target)
+              const prefix = `${doc.directory}/`
+              if (target.startsWith(root + prefix)) {
+                const relative = target.slice(root.length + prefix.length).split("?")[0]
+                let path: string
+                try {
+                  path = decodeURIComponent(relative)
+                } catch {
+                  path = relative
+                }
+                if (protocol.planPath.test(path) && !/[\\:\x00-\x1f]/.test(path)) {
+                  task.spawn(async () => { await load(prefix + path) })
+                  return
+                }
+              }
+              workspace.OpenFile(props.sessionId, target, { preview: true })
             },
           }) : ui.markdown({ source: doc.body, px: 16 }))
         }

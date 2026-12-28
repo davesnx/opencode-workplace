@@ -131,6 +131,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const server = {
     Use: () => ({ Generation: () => 1, Get: () => browser }),
     OpenExternal: mock(),
+    OpenFile: mock(),
     OpenDraft: mock(),
     Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
     OnEvent: () => ({ Connect: connect }), RequestAsync: async () => ({}),
@@ -139,7 +140,9 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       if (++calls <= 2) return { ok: false, json: { type: "rpc.unavailable" } }
       if (input.path === note) {
         if (broken) return { ok: false, json: { message: 'Expected JSON value\n  at ["parentTitle"]' } }
-        return { ok: true, json: { output: { ...base, special: true, path: note, title: "Status" } } }
+        const spans = [{ text: "Plan", href: "./plans/example_PLAN.md#steps" }, { text: "Readme", href: "../README.md" }]
+        return { ok: true, json: { output: { ...base, special: true, path: note, title: "Status",
+          absolutePath: `/project/${note}`, blocks: [{ kind: "text", heading: 0, spans }] } } }
       }
       const output = method === "list" ? { documents: [parent], special: [note], warnings: ["Skipped task", ".workplace/tasks/old.md: Missing or invalid Plan: field"] }
         : input.path === plan ? parent : { ...child, parentTitle: title }
@@ -148,7 +151,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   }
   const ctx = { GetService: () => server, AddCommand() {}, AddPanel: panel, CreateSignal: () => signal }
   const box = (props: object, children: object[]) => [props, ...children]
-  const ui = new Proxy({ row: box, col: box }, { get: (target, key) => Reflect.get(target, key) ?? ((x: unknown) => x) })
+  const ui = new Proxy({ row: box, col: box, rich: (spans: object[], props: object) => box(props, spans) }, { get: (target, key) => Reflect.get(target, key) ?? ((x: unknown) => x) })
   const runtime = { wait: async () => 0, spawn: (f: () => Promise<void>) => { job = f() } }
   const src = await Bun.file(join(import.meta.dir, "init.ts")).text()
   mock.module("@opencode/ui", () => ({ default: ui }))
@@ -204,6 +207,14 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   await render().find((o: { text?: string }) => o.text === "Retry").onPress()
   expect(render()).toContain("Status")
   expect(render()).toContain(note)
+  const links = render()
+  const { onLink } = links.find((o: { onLink?: unknown }) => o.onLink)
+  onLink(links.find((o: { text?: string }) => o.text === "Readme"))
+  expect(server.OpenFile).toHaveBeenCalledWith("current", "/project/README.md", { preview: true })
+  onLink(links.find((o: { text?: string }) => o.text === "Plan"))
+  await job
+  expect(server.OpenFile).toHaveBeenCalledTimes(1)
+  expect(render()).toContain(plan)
   await render().find((o: { label?: string }) => o.label === "Workplace").onPress()
   expect(render()).toContain("0/1 tasks")
   expect(render()).not.toContainEqual(close)
