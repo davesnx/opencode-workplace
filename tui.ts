@@ -61,10 +61,10 @@ export default Plugin.define({
           })
           if (!path) return
           if (path === "warnings") {
-            await dialog.alert({ title: "Workplace warnings", message: groups.map(group =>
-              `${group.summary}\n${group.description}\n${group.lines.join("\n")}` +
-              (group.migration ? `\n\nSuggested prompt:\n${migrationPrompt(group)}` : "")
-            ).join("\n\n") })
+            const lines = groups.map(group => `${group.summary}\n${group.description}\n${group.lines.join("\n")}`)
+            const prompt = migrationPrompt(groups)
+            if (prompt) lines.push(`Suggested prompt:\n${prompt}`)
+            await dialog.alert({ title: "Workplace warnings", message: lines.join("\n\n") })
             continue
           }
           while (true) {

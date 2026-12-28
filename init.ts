@@ -321,6 +321,7 @@ export default plugin.defineWindow(ctx => {
       const issues = protocol.warningGroups(warnings, doc ? [doc] : documents)
       if (issues.length && !dismissed.has(props.sessionId)) {
         const summary = issues.map(group => group.summary).join(" · ")
+        const prompt = details ? protocol.migrationPrompt(issues) : undefined
         const close = view.Handler(() => {
           details = false
           dismissed.add(props.sessionId)
@@ -346,15 +347,15 @@ export default plugin.defineWindow(ctx => {
             ...(details ? issues.map(group => ui.col({ gap: 6 }, [
               ui.text(group.description, { size: 13, wrap: true }),
               ui.code({ content: group.lines.join("\n"), wrap: true, maxLines: 12 }),
-              ...(group.migration ? [ui.row({}, [ui.button({
-                text: "Draft migration", size: "small", help: `Review a prompt for ${group.summary} in a new session`,
-                onPress: view.Handler(() => {
-                  const route = app.Route()
-                  const directory = route.directory || ctx.GetService("Composer").Directory()
-                  if (directory) layout.OpenDraft({ directory, serverKey: route.server, prompt: protocol.migrationPrompt(group) })
-                }),
-              })])] : []),
             ])) : []),
+            ...(prompt ? [ui.row({}, [ui.button({
+              text: "Draft migration", size: "small", help: "Review the suggested fixes in a new session",
+              onPress: view.Handler(() => {
+                const route = app.Route()
+                const directory = route.directory || ctx.GetService("Composer").Directory()
+                if (directory) layout.OpenDraft({ directory, serverKey: route.server, prompt })
+              }),
+            })])] : []),
           ]),
         ]))
       }

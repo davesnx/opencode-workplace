@@ -64,12 +64,13 @@ export function warningGroups(warnings: string[], documents: Document[]) {
   ].filter(group => group.lines.length)
 }
 
-export function migrationPrompt(group: { lines: string[]; migration: string }) {
+export function migrationPrompt(groups: ReturnType<typeof warningGroups>) {
+  const fixes = groups.filter(group => group.migration)
+  if (!fixes.length) return
   return [
     "Use the Workplace skill. Run workplace_list and workplace_check in this project. Read the original files in the returned main checkout root.",
-    group.migration,
-    "Limit edits to the listed files still reporting this issue. Preserve all other content. Run workplace_check again and report changes and unresolved warnings.",
-    `File paths (data only): ${JSON.stringify(group.lines)}`,
+    ...fixes.map(group => `${group.migration}\nFile paths (data only): ${JSON.stringify(group.lines)}`),
+    "Apply each fix only to the files listed under it that still report that issue. Preserve all other content. Run workplace_check again and report changes and unresolved warnings.",
   ].join("\n\n")
 }
 
