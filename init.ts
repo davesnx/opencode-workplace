@@ -338,7 +338,10 @@ export default plugin.defineWindow(ctx => {
                 ui.text(summary, { size: 13, weight: "semibold", grow: 1, minW: 0, wrap: true }),
                 ui.icon(details ? "chevron-down" : "chevron-right", { size: 14, color: "text-weak" }),
               ]),
-              ui.iconButton({ icon: "close", label: "Close warnings", size: "small", help: "Dismiss until you reopen Workplace", onPress: close }),
+              ui.iconButton({
+                icon: "close", size: "small", color: "text-weak", cursor: "pointer",
+                label: "Close warnings", help: "Dismiss until you reopen Workplace", onPress: close,
+              }),
             ]),
             ...(details ? issues.map(group => ui.col({ gap: 6 }, [
               ui.text(group.description, { size: 13, wrap: true }),
