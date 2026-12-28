@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { check, list, open } from "./documents.ts"
-import { fail, message, object, ok, parseDirectory, type Result } from "./protocol.ts"
+import { fail, message, notePath, object, ok, parseDirectory, planPath, taskPath, type Result } from "./protocol.ts"
 
 async function workplaceRoot(directory: string) {
   try {
@@ -79,8 +79,9 @@ function watchWorkplace(root: string, directory: string, listener: Listener) {
         delay = 250
         if (missing && file && file !== missing) return
         const path = file?.replaceAll("\\", "/")
-        if (!missing && path && path !== directory.split("/").pop() && !/^(tasks|plans)(\/[^/]+\.md)?$|^[^/.][^/]*\.md$/i.test(path)) return
-        paths.add(!missing && path && /\.md$/i.test(path) ? `${directory}/${path}` : "")
+        const document = path && (planPath.test(path) || taskPath.test(path) || notePath.test(path))
+        if (!missing && path && !document && path !== directory.split("/").pop() && path !== "tasks" && path !== "plans") return
+        paths.add(!missing && document ? `${directory}/${path}` : "")
         clearTimeout(timer)
         timer = setTimeout(() => {
           const changed = paths.has("") ? [] : [...paths]

@@ -44,6 +44,11 @@ test("unreadable and unlinked tasks leave valid documents usable and recover aft
     expect(result.special).toEqual([".workplace/status.md"])
     expect(result.documents[0].tasks.map(t => t.path)).toEqual([task])
     for (const path of [bad, missing, stale]) expect(result.warnings.join()).toContain(path)
+    const groups = protocol.warningGroups(result.warnings, result.documents)
+    expect(groups[0].lines).toEqual([missing, stale])
+    expect(groups[1].lines).toContain(missing)
+    expect(success(await check(root, ".workplace")).warnings).toContain(`${missing}: Missing Status: field`)
+    expect(groups.at(-1)?.migration).toBe("")
     const opened = success(await open(root, plan))
     expect(opened.warnings).toEqual(result.warnings)
     expect(opened).toStrictEqual(JSON.parse(JSON.stringify(opened)))
@@ -68,7 +73,7 @@ test("the terminal picker reloads after reading and returns home if the plan dis
   const { default: plugin } = await import("./tui.ts")
   let state = "Todo"
   let removed = false
-  const choices = [plan, task, task, undefined]
+  const choices = ["warnings", plan, task, task, undefined]
   const seen: string[] = []
   const run = mock()
   plugin.setup({
@@ -79,7 +84,7 @@ test("the terminal picker reloads after reading and returns home if the plan dis
       const doc = { ...base, path: plan, tasks: [{ ...child, state }] }
       if (method === "list") return { output: { documents: removed ? [] : [doc], special: [".workplace/status.md"], warnings: [] } }
       if (removed) return { output: protocol.fail("Document unavailable") }
-      return { output: input.path === plan ? doc : child }
+      return { output: input.path === plan ? doc : { ...child, warnings: [`Plan unavailable: ${plan}`] } }
     } } },
     ui: {
       dialog: {
@@ -87,13 +92,24 @@ test("the terminal picker reloads after reading and returns home if the plan dis
           seen.push(options.find(o => o.value === task)?.description ?? "home")
           return choices.shift()
         },
-        alert: async () => { removed = state === "Done"; state = "Done" },
+        alert: async ({ message }: { message: string }) => {
+          if (message.includes("Suggested prompt:")) {
+            expect(message).toContain(plan)
+            expect(message).toContain("Add only missing Status:")
+            seen.push("status prompt")
+            return
+          }
+          if (message.includes("Document unavailable")) return
+          expect(message).toContain(`Plan unavailable: ${plan}`)
+          removed = state === "Done"
+          state = "Done"
+        },
       },
       toast: { show() {} },
     },
   })
   await run()
-  expect(seen).toEqual(["home", "Todo", "Done", "home"])
+  expect(seen).toEqual(["home", "status prompt", "home", "Todo", "Done", "home"])
 })
 
 test("the panel retries cold starts and refreshes a changed parent while reading a task", async () => {
@@ -103,12 +119,16 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const signal = { Connect() {}, Fire() {}, Version() { return 1 } }
   const connect = mock()
   const panel = mock()
-  const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }], pullRequests: [pr] }
+  const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }],
+    pullRequests: [pr, `${pr}4`], pullRequestTitles: { [pr]: "Restore scroll position" } }
   const note = ".workplace/status.md"
   let broken = true
+  let enabled = true
   const server = {
+    Value: () => ({ Get: () => enabled, Set: (value: boolean) => { enabled = value }, Version: () => 1 }),
     OpenExternal: mock(),
-    Route: () => ({ directory: "/project" }), RouteChanged: signal, Connected: signal,
+    OpenDraft: mock(),
+    Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
     OnEvent: () => ({ Connect: connect }), RequestAsync: async () => ({}),
     RpcAsync: async (_: string, method: string, input: { path?: string }) => {
       if (++calls <= 2) return { ok: false, json: { type: "rpc.unavailable" } }
@@ -116,7 +136,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
         if (broken) return { ok: false, json: { message: 'Expected JSON value\n  at ["parentTitle"]' } }
         return { ok: true, json: { output: { ...base, special: true, path: note, title: "Status" } } }
       }
-      const output = method === "list" ? { documents: [parent], special: [note], warnings: [] }
+      const output = method === "list" ? { documents: [parent], special: [note], warnings: ["Skipped task", ".workplace/tasks/old.md: Missing or invalid Plan: field"] }
         : input.path === plan ? parent : { ...child, parentTitle: title }
       return { ok: true, json: { output } }
     },
@@ -135,6 +155,22 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   view.onFocus()
   await job
   expect(render()).toContainEqual(expect.objectContaining({ icon: "file:status.md", text: "status" }))
+  expect(render()).toContain("1 unlinked task · 2 files missing status · 1 unreadable file")
+  const skipped = expect.objectContaining({ content: "Skipped task", wrap: true })
+  expect(render()).not.toContainEqual(skipped)
+  render().find((o: { label?: string }) => o.label === "Expand warnings").onPress()
+  expect(render()).toContainEqual(skipped)
+  expect(render()).toContainEqual(expect.objectContaining({ content: `${plan}\n${task}`, wrap: true }))
+  const drafts = render().filter((o: { text?: string }) => o.text === "Draft migration")
+  expect(drafts).toHaveLength(2)
+  expect(server.OpenDraft).not.toHaveBeenCalled()
+  drafts[0].onPress()
+  expect(server.OpenDraft).toHaveBeenCalledWith({ directory: "/project", serverKey: "remote", prompt: expect.stringContaining("Repair only missing or broken Plan:") })
+  expect(server.OpenDraft.mock.calls[0][0].prompt).toContain(".workplace/tasks/old.md")
+  expect(server.OpenDraft.mock.calls[0][0].prompt).not.toContain(task)
+  render().find((o: { text?: string }) => o.text === "Hide").onPress()
+  expect(enabled).toBe(false)
+  expect(render()).not.toContainEqual(skipped)
   await render().find((o: { icon?: string }) => o.icon === "file:status.md").onPress()
   expect(render()).toContain("There has been a problem with opening this file.")
   expect(render()).toContain(note)
@@ -145,14 +181,22 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(render()).toContain(note)
   await render().find((o: { label?: string }) => o.label === "Workplace").onPress()
   expect(render()).toContain("0/1 tasks")
+  render().find((o: { text?: string }) => o.text === "Show warnings").onPress()
+  expect(render()).toContain("1 unlinked task · 2 files missing status · 1 unreadable file")
   for (const key of [plan, task]) {
     render().find((o: { key?: string }) => o.key === key).onPress()
     await job
     if (key === plan) {
       expect(render()).toContain("100% steps")
-      render().find((o: { text?: string }) => o.text === "PR #123").onPress()
+      const nodes = render()
+      expect(nodes).toContain("Restore scroll position")
+      expect(nodes).toContain("owner/repo")
+      expect(nodes).toContain("#123")
+      expect(nodes.indexOf("#1234")).toBeGreaterThan(nodes.indexOf("#123"))
+      expect(nodes.findIndex((o: { source?: string }) => o.source === base.body)).toBeGreaterThan(nodes.indexOf("#1234"))
+      nodes.find((o: { key?: string }) => o.key === pr).onPress()
       expect(server.OpenExternal).toHaveBeenCalledWith(pr)
-    } else expect(render()).not.toContainEqual(expect.objectContaining({ text: "PR #123" }))
+    } else expect(render()).not.toContain("Pull requests")
   }
   title = "Renamed"
   connect.mock.calls[0][0]({ data: { paths: [plan] } })
@@ -216,15 +260,22 @@ test("nested Workplace paths keep plan links and notes inside the configured dir
     for (const path of ["", "..", "docs/../team", "/tmp", ".git", "a\\b"]) expect(protocol.parseDirectory(path).ok).toBe(false)
     await Bun.write(join(root, plan), "# Other")
     const body = `PR: pending\n\`\`\`\nPR: ${pr}4\n\`\`\``
-    await Bun.write(join(root, directory, "plans/example_PLAN.md"), `# Example\nPR: ${pr}\nPR: ${pr}/\nPR: ${pr}5\n\n${body}`)
-    await Bun.write(join(root, directory, "tasks/01-example.md"), content)
+    await Bun.write(join(root, directory, "plans/example.md"), `# Example\nPR: ${pr}\nPR: [Restore scroll position](${pr}/)\nPR: ${pr}5\n\n${body}`)
+    await Bun.write(join(root, directory, "plans/notes.markdown"), "Status: Todo")
+    await Bun.write(join(root, directory, "plans/ignored.txt"), "Ignored")
+    await Bun.write(join(root, directory, "tasks/01-example.md"), content.replace("example_PLAN.md", "example.md"))
     await Bun.write(join(root, directory, "status.md"), "# Notes")
     const listing = success(protocol.parseList(success(await list(root, directory))))
+    expect(listing.documents.map(doc => doc.title)).toEqual(["Example", "notes"])
     expect(listing.documents[0].pullRequests).toEqual([pr, `${pr}5`])
-    expect(success(await open(root, listing.documents[0].path, directory)).body).toBe(body)
+    const opened = success(await open(root, listing.documents[0].path, directory))
+    expect(opened.body).toBe(body)
+    expect(success(protocol.parseOpen(opened, opened.path)).pullRequestTitles).toEqual({ [pr]: "Restore scroll position" })
     expect(listing.special).toEqual(["docs/team/status.md"])
     await Bun.write(join(root, directory, "status.md"), new Uint8Array([255]))
-    expect(success(await check(root, directory)).warnings).toEqual(["docs/team/status.md: Invalid UTF-8"])
+    expect(success(await check(root, directory)).warnings).toEqual([
+      "docs/team/plans/example.md: Missing Status: field", "docs/team/status.md: Invalid UTF-8",
+    ])
     const path = listing.documents[0].tasks[0].path
     expect(success(protocol.parseOpen(success(await open(root, path, directory)), path)).parentTitle).toBe("Example")
     expect((await open(root, plan, directory)).ok).toBe(false)

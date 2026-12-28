@@ -17,8 +17,12 @@ interface WorkplaceSignal<T> { Connect(callback: (value: T) => void): void }
 interface WorkplaceRoute { directory?: string; server?: string }
 interface WorkplaceResponse { ok: boolean; json?: unknown; error?: string }
 interface WorkplaceServices {
+  Store: { Value(name: string, initial: boolean): { Get(): boolean; Set(value: boolean): void; Version(): number } }
   System: { OpenExternal(url: string): void }
-  Layout: { OpenPanel(id: string): void }
+  Layout: {
+    OpenPanel(id: string): void
+    OpenDraft(spec: { directory: string; serverKey?: string; prompt: string }): void
+  }
   Composer: { Directory(): string | undefined }
   App: { Route(): WorkplaceRoute; RouteChanged: WorkplaceSignal<void> }
   Workspace: { OpenFile(session: string, path: string, options: { preview: boolean }): void }

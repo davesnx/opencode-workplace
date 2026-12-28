@@ -1,19 +1,20 @@
 import { readFile, readdir } from "node:fs/promises"
 import { join, posix } from "node:path"
 import type { Dirent } from "node:fs"
-import { fail, message, ok, pullRequest, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
+import { fail, message, notePath, ok, planPath, pullRequest, taskPath, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
 
 function parse(path: string, text: string, directory: string) {
   const special = posix.dirname(path) === directory
   const task = posix.dirname(path) === `${directory}/tasks`
   const steps: { done: boolean }[] = []
   const pullRequests = new Set<string>()
+  const pullRequestTitles: Record<string, string> = {}
   const linkLines = new Set<number>()
   let titleLine = -1
   let statusLine = -1
   let parentLine = -1
   let parent = ""
-  let title = path.slice(path.lastIndexOf("/") + 1).replace(/(_PLAN)?\.md$/i, "").replace(/-/g, " ")
+  let title = path.slice(path.lastIndexOf("/") + 1).replace(/(_PLAN)?\.(md|markdown)$/i, "").replace(/-/g, " ")
   let state = ""
   let fence = ""
   const lines = text.split(/\r?\n/)
@@ -32,9 +33,12 @@ function parse(path: string, text: string, directory: string) {
       title = value.replace(/^\uFEFF?#\s+/, "").replace(/\s+#+\s*$/, "").trim()
     }
     if (!special && !task && /^PR:/i.test(value)) {
-      const link = pullRequest(value.slice(3).trim(), path)
+      const field = value.slice(3).trim()
+      const labeled = field.match(/^\[(.+)\]\((https:\/\/[^()\s]+)\)$/i)
+      const link = pullRequest(labeled?.[2] ?? field, path)
       if (link.ok) {
         pullRequests.add(link.value)
+        if (labeled?.[1].trim()) pullRequestTitles[link.value] = labeled[1].trim()
         linkLines.add(line)
       }
     }
@@ -45,15 +49,15 @@ function parse(path: string, text: string, directory: string) {
       statusLine = line
       state = field[1]
     }
-    const plan = value.match(/^Plan:\s*\.\.\/plans\/([^/]+_PLAN\.md)\s*$/i)
-    if (plan && task && parentLine === -1) {
+    const plan = value.match(/^Plan:\s*\.\.\/plans\/(.+?)\s*$/i)
+    if (plan && task && parentLine === -1 && planPath.test(`plans/${plan[1]}`)) {
       parentLine = line
       parent = `${directory}/plans/${plan[1]}`
     }
   }
   const done = /^(done|complete|completed|closed)$/i.test(state)
   const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine && !linkLines.has(i)).join("\n").replace(/^(?:[ \t]*\n)+/, "")
-  return { path, title, task, special, parent, state, done, steps, body, pullRequests: [...pullRequests] }
+  return { path, title, task, special, parent, state, done, steps, body, pullRequests: [...pullRequests], pullRequestTitles }
 }
 
 async function entries(directory: string): Promise<Result<Dirent[]>> {
@@ -79,13 +83,14 @@ async function paths(root: string, directory: string): Promise<Result<string[]>>
   if (!folders.ok) return folders
   const files: string[] = []
   for (const folder of folders.value) {
-    if (folder.isFile() && /^[^.].*\.md$/i.test(folder.name)) files.push(`${directory}/${folder.name}`)
+    if (folder.isFile() && notePath.test(folder.name)) files.push(`${directory}/${folder.name}`)
     if (!folder.isDirectory() || !["tasks", "plans"].includes(folder.name)) continue
-    const pattern = folder.name === "plans" ? /_PLAN\.md$/i : /\.md$/i
     const children = await entries(join(base, folder.name))
     if (!children.ok) return children
     for (const file of children.value) {
-      if (file.isFile() && pattern.test(file.name)) files.push(`${directory}/${folder.name}/${file.name}`)
+      if (!file.isFile()) continue
+      const path = `${folder.name}/${file.name}`
+      if (planPath.test(path) || taskPath.test(path)) files.push(`${directory}/${path}`)
     }
   }
   return ok(files.sort())
@@ -112,7 +117,7 @@ async function summaries(root: string, files: string[], warnings: string[], dire
       warnings.push(parsed.error)
       continue
     }
-    const { body, ...doc } = parsed.value
+    const { body, pullRequestTitles, ...doc } = parsed.value
     result.push(doc)
   }
   return result
@@ -124,6 +129,7 @@ async function linkedTasks(root: string, files: string[], plans: Set<string>, wa
   for (const task of tasks) {
     if (!plans.has(task.parent)) {
       warnings.push(`${task.path}: ${task.parent ? `Plan unavailable: ${task.parent}` : "Missing or invalid Plan: field"}`)
+      if (!task.state) warnings.push(`${task.path}: Missing Status: field`)
       continue
     }
     const group = byPlan.get(task.parent) ?? []
@@ -150,7 +156,12 @@ export async function list(root: string, directory = ".workplace"): Promise<Resu
 export async function check(root: string, directory: string) {
   const listing = await list(root, directory)
   if (!listing.ok) return listing
-  const { warnings, special } = listing.value
+  const { warnings, special, documents } = listing.value
+  for (const plan of documents) {
+    for (const item of [plan, ...plan.tasks]) {
+      if (!item.state) warnings.push(`${item.path}: Missing Status: field`)
+    }
+  }
   for (const path of special) {
     const note = await read(root, path, directory)
     if (!note.ok) warnings.push(note.error)

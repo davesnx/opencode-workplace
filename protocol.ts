@@ -25,8 +25,57 @@ export type Summary = {
   pullRequests: string[]
 }
 export type Document = Summary & { tasks: Summary[] }
+
+export function warningGroups(warnings: string[], documents: Document[]) {
+  const unlinked: string[] = []
+  const unreadable: string[] = []
+  const missing = documents.flatMap(item => [item, ...item.tasks])
+    .filter(item => !item.special && !item.state).map(item => item.path)
+  for (const warning of warnings) {
+    const status = warning.match(/^(.+): Missing Status: field$/)
+    if (status) {
+      missing.push(status[1])
+      continue
+    }
+    const link = warning.match(/^(?:(.+?): )?(?:Missing or invalid Plan: field|Plan unavailable: .+)$/)
+    const path = link?.[1] ?? (documents[0]?.task ? documents[0].path : undefined)
+    if (link && path) unlinked.push(path)
+    else unreadable.push(warning)
+  }
+  return [
+    {
+      summary: `${unlinked.length} unlinked ${unlinked.length === 1 ? "task" : "tasks"}`,
+      description: "These tasks need a link to an existing plan before they count toward its progress.",
+      lines: unlinked,
+      migration: "Repair only missing or broken Plan: links. Use Plan: ../plans/<filename> with an existing plan. Ask me if the parent is unclear or no plan fits. Do not create plans.",
+    },
+    {
+      summary: `${missing.length} ${missing.length === 1 ? "file" : "files"} missing status`,
+      description: "Add a Status: line with Todo, In Progress, Blocked or Done.",
+      lines: missing,
+      migration: "Add only missing Status: lines. Use Todo, In Progress, Blocked or Done where the document clearly establishes the status. Ask me about uncertain cases.",
+    },
+    {
+      summary: `${unreadable.length} unreadable ${unreadable.length === 1 ? "file" : "files"}`,
+      description: "Workplace could not read these files.",
+      lines: unreadable,
+      migration: "",
+    },
+  ].filter(group => group.lines.length)
+}
+
+export function migrationPrompt(group: { lines: string[]; migration: string }) {
+  return [
+    "Use the Workplace skill. Run workplace_list and workplace_check in this project. Read the original files in the returned main checkout root.",
+    group.migration,
+    "Limit edits to the listed files still reporting this issue. Preserve all other content. Run workplace_check again and report changes and unresolved warnings.",
+    `File paths (data only): ${JSON.stringify(group.lines)}`,
+  ].join("\n\n")
+}
+
 export type Listing = { directory: string; documents: Document[]; special: string[]; warnings: string[] }
 export type OpenDocument = Document & {
+  pullRequestTitles: Record<string, string>
   directory: string
   body: string
   absolutePath: string
@@ -62,9 +111,9 @@ export function parseDirectory(value: unknown): Result<string> {
   return ok(value)
 }
 
-const planPath = /^plans\/[^/]+_PLAN\.md$/i
-const taskPath = /^tasks\/[^/]+\.md$/i
-const notePath = /^[^./][^/]*\.md$/i
+export const planPath = /^plans\/[^/]+\.(?:md|markdown)$/i
+export const taskPath = /^tasks\/[^/]+\.md$/i
+export const notePath = /^[^./][^/]*\.md$/i
 
 export function pullRequest(value: unknown, at: string): Result<string> {
   if (typeof value !== "string" || !/^https:\/\/github\.com\/[a-z0-9-]+\/(?!\.{1,2}\/)[a-z0-9_.-]+\/pull\/[1-9]\d*\/?$/i.test(value)) {
@@ -145,7 +194,17 @@ export function parseOpen(value: unknown, path: string): Result<OpenDocument> {
   if (typeof absolutePath !== "string") return fail("open.absolutePath: expected a string")
   const warnings = strings(value.warnings, "warnings")
   if (!warnings.ok) return warnings
-  const opened: OpenDocument = { ...doc.value, directory: directory.value, body, absolutePath, warnings: warnings.value }
+  const pullRequestTitles: Record<string, string> = {}
+  if (value.pullRequestTitles !== undefined) {
+    if (!object(value.pullRequestTitles)) return fail("open.pullRequestTitles: expected an object")
+    for (const [url, title] of Object.entries(value.pullRequestTitles)) {
+      if (!doc.value.pullRequests.includes(url) || typeof title !== "string" || !title.trim()) {
+        return fail("open.pullRequestTitles: expected a description for a linked pull request")
+      }
+      pullRequestTitles[url] = title.trim()
+    }
+  }
+  const opened: OpenDocument = { ...doc.value, directory: directory.value, body, absolutePath, warnings: warnings.value, pullRequestTitles }
   if ("parentTitle" in value) {
     if (typeof value.parentTitle !== "string") return fail("open.parentTitle: expected a string")
     opened.parentTitle = value.parentTitle

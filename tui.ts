@@ -1,10 +1,18 @@
 import { Plugin } from "@opencode/plugin/tui"
-import { fail, message, parseList, parseOpen, type Result } from "./protocol.ts"
+import { fail, message, migrationPrompt, parseList, parseOpen, warningGroups, type OpenDocument, type Result } from "./protocol.ts"
 
 export default Plugin.define({
   id: "workplace",
   setup(ctx) {
     const { dialog, toast } = ctx.ui
+    function show(doc: OpenDocument) {
+      const links = doc.pullRequests.map(url => {
+        const title = doc.pullRequestTitles[url]
+        return title ? `• ${title} #${url.split("/").pop()}\n  ${url}` : `• ${url}`
+      })
+      const message = [doc.warnings.join("\n"), links.join("\n"), doc.body].filter(Boolean).join("\n\n")
+      return dialog.alert({ title: doc.title, message })
+    }
     async function browse() {
       const location = ctx.location ?? ctx.data.location.default()
       async function call<T>(method: "list" | "open", input: Record<string, string>, parse: (value: unknown) => Result<T>): Promise<Result<T>> {
@@ -27,17 +35,14 @@ export default Plugin.define({
           message: `${path}\n\n${result.error}`,
         })
       }
-      async function warn(warnings: string[] = []) {
-        if (warnings.length) await dialog.alert({ title: "Incomplete results · Counts may be partial", message: warnings.join("\n") })
-      }
       try {
         while (true) {
           const result = await call("list", {}, parseList)
           if (!result.ok) return toast.show({ variant: "error", title: "Workplace", message: result.error })
           const { directory, documents, special, warnings } = result.value
-          await warn(warnings)
-          if (!documents.length && !special.length) {
-            if (warnings?.length) return
+          const groups = warningGroups(warnings, documents)
+          const count = groups.reduce((sum, group) => sum + group.lines.length, 0)
+          if (!documents.length && !special.length && !count) {
             return dialog.alert({ title: "Workplace", message: `No plans or project notes in ${directory}.` })
           }
           const path = await dialog.select({
@@ -51,15 +56,22 @@ export default Plugin.define({
                   doc.path.split("/").pop()].filter(Boolean).join(" · "),
                 value: doc.path,
               })),
+              ...(count ? [{ title: `View warnings (${count})`, value: "warnings" }] : []),
             ],
           })
           if (!path) return
+          if (path === "warnings") {
+            await dialog.alert({ title: "Workplace warnings", message: groups.map(group =>
+              `${group.summary}\n${group.description}\n${group.lines.join("\n")}` +
+              (group.migration ? `\n\nSuggested prompt:\n${migrationPrompt(group)}` : "")
+            ).join("\n\n") })
+            continue
+          }
           while (true) {
             const doc = await read(path)
             if (!doc) break
-            await warn(doc.warnings)
             if (!doc.tasks.length) {
-              await dialog.alert({ title: doc.title, message: [...doc.pullRequests, doc.body].join("\n") })
+              await show(doc)
               break
             }
             const selected = await dialog.select({
@@ -72,8 +84,7 @@ export default Plugin.define({
             if (!selected) break
             const item = selected === path ? doc : await read(selected)
             if (!item) continue
-            if (item !== doc) await warn(item.warnings)
-            await dialog.alert({ title: item.title, message: [...item.pullRequests, item.body].join("\n") })
+            await show(item)
           }
         }
       } catch (error) {

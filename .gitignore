@@ -1,1 +1,11 @@
 node_modules/
+.workplace/**
+!.workplace/plans/
+!.workplace/tasks/
+!.workplace/plans/debug-workplace.md
+!.workplace/plans/sample-*.md
+!.workplace/tasks/01-debug-workplace.md
+!.workplace/tasks/??-sample-*.md
+!.workplace/decisions.md
+!.workplace/glossary.md
+!.workplace/status.md

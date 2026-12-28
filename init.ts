@@ -8,6 +8,8 @@ export default plugin.defineWindow(ctx => {
   const app = ctx.GetService("App")
   const server = ctx.GetService("Server")
   const workspace = ctx.GetService("Workspace")
+  const showWarnings = ctx.GetService("Store").Value("showWarnings", true)
+  let details = false
   const changed = ctx.CreateSignal()
   let documents: Document[] = []
   let directory = ".workplace"
@@ -66,6 +68,7 @@ export default plugin.defineWindow(ctx => {
     if (!result.ok) {
       failure = { path, message: result.error }
     } else {
+      if (selected?.path !== path) details = false
       warnings = result.value.warnings
       if ("documents" in result.value) {
         selected = undefined
@@ -88,6 +91,7 @@ export default plugin.defineWindow(ctx => {
     task.spawn(async () => { await load(failure ? failure.path : selected?.path) })
   }
   app.RouteChanged.Connect(() => {
+    details = false
     collapsed = {}
     request++
     selected = undefined
@@ -158,7 +162,7 @@ export default plugin.defineWindow(ctx => {
   }
 
   function draw(view: View, props: PanelProps) {
-    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}`, () => {
+    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}:${showWarnings.Version()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
       const headerSize = 16
@@ -223,14 +227,8 @@ export default plugin.defineWindow(ctx => {
         }, [
           ui.text(doc.path, { size: 12, color: "text-weak", grow: 1, minW: 0, wrap: true }),
         ])
-        const links = doc.pullRequests.map(url => ui.button({
-          text: `PR #${url.slice(url.lastIndexOf("/") + 1)}`, size: "small", help: url,
-          onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
-        }))
         controls = ui.col({ gap: 12, shrink: false }, [
-          ui.col({ px: 16, gap: 5 }, [controls, links.length
-            ? ui.row({ align: "center", wrap: true, gap: 8 }, [filePath, ...links])
-            : filePath]),
+          ui.col({ px: 16, gap: 5 }, [controls, filePath]),
           ui.divider({ w: "full", color: "border-base", opacity: 0.5 }),
         ])
       } else {
@@ -305,13 +303,65 @@ export default plugin.defineWindow(ctx => {
           ])]
         })
       }
-      if (warnings.length) {
-        const heading = doc?.task ? "Parent plan unavailable" : "Incomplete results · Counts may be partial"
-        content.push(ui.text([heading, ...warnings].join("\n"), {
-          color: "status-warning", size: 13, wrap: true, px: doc ? 16 : 0,
-        }))
+      const issues = protocol.warningGroups(warnings, doc ? [doc] : documents)
+      if (issues.length) {
+        const summary = issues.map(group => group.summary).join(" · ")
+        const toggle = view.Handler(() => {
+          details = false
+          showWarnings.Set(!showWarnings.Get())
+          changed.Fire()
+        })
+        content.push(ui.col({ px: doc ? 16 : 0 }, showWarnings.Get() ? [
+          ui.col({ pad: 10, gap: 8, border: "border-base", borderWidth: 1, radius: 8 }, [
+            ui.row({ align: "center", gap: 8 }, [
+              ui.row({
+                grow: 1, minW: 0, gap: 8, align: "center", cursor: "pointer", focusable: true,
+                role: "button", label: `${details ? "Collapse" : "Expand"} warnings`, hover: "surface-hover", radius: 4,
+                onPress: view.Handler(() => { details = !details; changed.Fire() }),
+              }, [
+                ui.text("⚠", { color: "status-warning", size: 16 }),
+                ui.text(summary, { size: 13, weight: "semibold", grow: 1, minW: 0, wrap: true }),
+                ui.icon(details ? "chevron-down" : "chevron-right", { size: 14, color: "text-weak" }),
+              ]),
+              ui.button({ text: "Hide", size: "small", help: "Hide warnings in all projects", onPress: toggle }),
+            ]),
+            ...(details ? issues.map(group => ui.col({ gap: 6 }, [
+              ui.text(group.description, { size: 13, wrap: true }),
+              ui.code({ content: group.lines.join("\n"), wrap: true, maxLines: 12 }),
+              ...(group.migration ? [ui.row({}, [ui.button({
+                text: "Draft migration", size: "small", help: `Review a prompt for ${group.summary} in a new session`,
+                onPress: view.Handler(() => {
+                  const route = app.Route()
+                  const directory = route.directory || ctx.GetService("Composer").Directory()
+                  if (directory) layout.OpenDraft({ directory, serverKey: route.server, prompt: protocol.migrationPrompt(group) })
+                }),
+              })])] : []),
+            ])) : []),
+          ]),
+        ] : [ui.row({}, [ui.button({ text: "Show warnings", size: "small", onPress: toggle })])]))
       }
       if (doc) {
+        if (doc.pullRequests.length) {
+          content.push(ui.col({ px: 16, gap: 4 }, [
+            ui.text("Pull requests", { size: 13, weight: "medium", color: "text-weak" }),
+            ...doc.pullRequests.map(url => {
+              const [, , , owner, repo, , number] = url.split("/")
+              const title = doc.pullRequestTitles[url] ?? `${owner}/${repo}`
+              return ui.row({
+                key: url, role: "button", focusable: true, cursor: "pointer", hover: "surface-hover",
+                label: `Open ${owner}/${repo} #${number}: ${title}`, help: url,
+                align: "center", radius: 6, gap: 8, py: 6, px: 4,
+                onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
+              }, [
+                ui.icon("branch", { size: 15, color: "#818cf8" }),
+                ui.text(title, { size: 14, grow: 1, minW: 0, truncate: true, help: title }),
+                ui.text(`#${number}`, { size: 13, color: "text-weak", shrink: false }),
+                ui.icon("arrow-up-right", { size: 13, color: "text-weak" }),
+              ])
+            }),
+          ]))
+          if (doc.body || doc.tasks.length) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
+        }
         if (doc.body) content.push(ui.markdown({ source: doc.body, px: 16 }))
         if (doc.tasks.length) {
           if (doc.body) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
@@ -325,7 +375,7 @@ export default plugin.defineWindow(ctx => {
         }
       } else {
         content.push(ui.text(`Plans · ${documents.length}`, { size: 13, color: "text-weak" }))
-        if (!documents.length && !busy && !warnings.length) content.push(ui.text(`No *_PLAN.md files in ${directory}/plans.`))
+        if (!documents.length && !busy) content.push(ui.text(`No readable Markdown files in ${directory}/plans.`))
         content.push(...groups(documents))
       }
       return ui.col({ h: "full", py: 16, px: doc ? 0 : 16, gap: doc ? 12 : 16 }, [
