@@ -46,7 +46,7 @@ declare module "@opencode/ui" {
     w?: number | "full"; h?: number | "full"; minW?: number; maxW?: number; maxH?: number; clip?: boolean
     gap?: number; pad?: number; px?: number; py?: number; pl?: number; pr?: number; mt?: number
     align?: "start" | "center" | "stretch"; justify?: "center" | "between"
-    grow?: number; shrink?: boolean; scrollY?: boolean; wrap?: boolean; truncate?: boolean
+    grow?: number; shrink?: boolean; layout?: boolean; scrollY?: boolean; wrap?: boolean; truncate?: boolean
     fill?: string; border?: string; borderWidth?: number; radius?: number; hover?: "surface-hover"
     color?: string; size?: number | "small"; weight?: "bold" | "medium" | "regular" | "semibold"
     icon?: string; vertical?: boolean; opacity?: number; maxLines?: number

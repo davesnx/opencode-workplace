@@ -23,6 +23,7 @@ export default plugin.defineWindow(ctx => {
   const dismissed = new Set<string>()
   let details = false
   let expanded = false
+  let documentVersion = 0
   const changed = ctx.CreateSignal()
   let documents: Document[] = []
   let directory = ".workplace"
@@ -91,7 +92,10 @@ export default plugin.defineWindow(ctx => {
         documents = result.value.documents
         directory = result.value.directory
         special = result.value.special
-      } else selected = result.value
+      } else {
+        selected = result.value
+        documentVersion++
+      }
     }
     busy = false
     changed.Fire()
@@ -423,7 +427,7 @@ export default plugin.defineWindow(ctx => {
             }
             if (protocol.planPath.test(path) && !/[\\:\x00-\x1f]/.test(path)) return prefix + path
           }
-          const body = doc.blocks ? markdown({
+          const body = view.Memo("workplace-body", `${props.sessionId}:${documentVersion}`, () => doc.blocks ? markdown({
             blocks: doc.blocks, components, resolve,
             afterLink: href => planLink(resolve(href))
               ? { text: "\u00a0✎", href: `editor:${href}`, color: "text-weak" }
@@ -439,13 +443,13 @@ export default plugin.defineWindow(ctx => {
               else if (/^https?:\/\//i.test(target)) ctx.GetService("System").OpenExternal(target)
               else workspace.OpenFile(props.sessionId, target, { preview: true })
             },
-          }) : ui.markdown({ source: doc.body, px: 16 })
+          }) : ui.markdown({ source: doc.body, px: 16 }))
           if (doc.tasks.length) {
             const headerAndSpacing = 190
-            const maxH = Math.max(84, props.height - headerAndSpacing - 100)
-            content.push(expanded ? body : ui.col({ maxH, clip: true, shrink: false }, [body]))
+            const maxH = expanded ? undefined : Math.max(84, props.height - headerAndSpacing - 100)
+            content.push(ui.col({ key: doc.path, layout: true, maxH, clip: true, shrink: false }, [body]))
             const line = () => ui.divider({ grow: 1, color: "border-base", opacity: 0.5 })
-            content.push(ui.row({ align: "center", gap: 8 }, [
+            content.push(ui.row({ key: `${doc.path}:toggle`, layout: true, align: "center", gap: 8 }, [
               line(),
               ui.button({
                 text: expanded ? "Collapse" : "Expand", size: "small", cursor: "pointer", shrink: false,
@@ -457,7 +461,7 @@ export default plugin.defineWindow(ctx => {
           } else content.push(body)
         }
         if (doc.tasks.length) {
-          content.push(ui.col({ px: 16, gap: 12, shrink: false }, [
+          content.push(ui.col({ key: `${doc.path}:tasks`, layout: true, px: 16, gap: 12, shrink: false }, [
             ui.row({ w: "full", mt: 6, align: "center", justify: "between" }, [
               ui.text("Tasks", { size: 15, weight: "bold", color: "text-strong" }),
               ui.text(`${doc.tasks.filter(task => task.done).length}/${doc.tasks.length}`, { size: 15, weight: "bold", color: "text-strong" }),

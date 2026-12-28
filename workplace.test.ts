@@ -178,7 +178,15 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown,
   )
   const view = panel.mock.calls[0][0]
-  const render = (sessionId = "current", height = 800) => view.render({ Memo: (_: string, __: string, f: () => unknown) => f(), Handler: (f: unknown) => f }, { sessionId, height }).flat(Infinity)
+  const bodies = new Map<string, unknown>()
+  const render = (sessionId = "current", height = 800) => view.render({
+    Handler: (f: unknown) => f,
+    Memo(key: string, version: string, build: () => unknown) {
+      if (key !== "workplace-body") return build()
+      if (!bodies.has(version)) bodies.set(version, build())
+      return bodies.get(version)
+    },
+  }, { sessionId, height }).flat(Infinity)
   view.onFocus()
   await job
   expect(render()).toContainEqual(expect.objectContaining({ icon: "file:status.md", text: "status" }))
@@ -240,7 +248,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     if (key === plan) {
       expect(render()).toContain("100% steps")
       const nodes = render()
-      const preview = expect.objectContaining({ clip: true, maxH: 510 })
+      const preview = expect.objectContaining({ key: plan, layout: true, clip: true, maxH: 510 })
       expect(nodes).toContainEqual(preview)
       expect(render("current", 700)).toContainEqual(expect.objectContaining({ clip: true, maxH: 410 }))
       expect(nodes.filter((o: { scrollY?: boolean }) => o.scrollY)).toHaveLength(1)
@@ -248,7 +256,10 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       expect(nodes.indexOf(expand)).toBeGreaterThan(nodes.findIndex((o: { text?: string }) => o.text === "Finished"))
       expect(nodes.indexOf(expand)).toBeLessThan(nodes.indexOf("Tasks"))
       expand.onPress()
-      expect(render()).not.toContainEqual(preview)
+      const expanded = render()
+      expect(expanded).toContainEqual(expect.objectContaining({ key: plan, layout: true, clip: true, maxH: undefined }))
+      const finished = (o: { text?: string }) => o.text === "Finished"
+      expect(expanded.find(finished)).toBe(nodes.find(finished))
       expect(render()).toContainEqual(expect.objectContaining({ key: task }))
       render().find((o: { text?: string }) => o.text === "Collapse").onPress()
       expect(render()).toContainEqual(preview)
