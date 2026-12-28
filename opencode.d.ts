@@ -2,7 +2,7 @@ interface View {
   Memo<T>(key: string, version: string, render: () => T): T
   Handler(run: () => void): () => void
 }
-interface PanelProps { sessionId: string }
+interface PanelProps { sessionId: string; height: number }
 interface WorkplacePanel {
   id: string
   title: string
@@ -43,7 +43,7 @@ declare module "@opencode/ui" {
   type Props = {
     key?: string; label?: string; help?: string; role?: "button" | "heading" | "list" | "listitem"; cursor?: "pointer"
     focusable?: boolean; disabled?: boolean; onPress?: () => void
-    w?: number | "full"; h?: number | "full"; minW?: number; maxW?: number
+    w?: number | "full"; h?: number | "full"; minW?: number; maxW?: number; maxH?: number; clip?: boolean
     gap?: number; pad?: number; px?: number; py?: number; pl?: number; pr?: number; mt?: number
     align?: "start" | "center" | "stretch"; justify?: "center" | "between"
     grow?: number; shrink?: boolean; scrollY?: boolean; wrap?: boolean; truncate?: boolean

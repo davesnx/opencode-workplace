@@ -183,14 +183,12 @@ export default plugin.defineWindow(ctx => {
   }
 
   function draw(view: View, props: PanelProps) {
-    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}:${browser.Generation()}`, () => {
+    return view.Memo("workplace", `${props.sessionId}:${props.height}:${changed.Version()}:${browser.Generation()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
-      const canExpand = doc?.body && doc.tasks.length > 0
       const headerSize = 16
       const titleRow = { h: 32, shrink: false, align: "center" as const, grow: 1 }
       const content = []
-      const footer: WorkplaceNode[] = []
       let controls
       function statusOf(item: Summary) {
         return item.done ? "Done"
@@ -242,7 +240,6 @@ export default plugin.defineWindow(ctx => {
             ])],
         ])
         const filePath = ui.row({
-          grow: canExpand ? 1 : 0, minW: 0,
           role: "button", focusable: true, cursor: "pointer", hover: "surface-hover", radius: 4,
           label: `Open ${doc.path} in a new OpenCode tab`, help: doc.absolutePath,
           onPress: view.Handler(() => {
@@ -252,17 +249,7 @@ export default plugin.defineWindow(ctx => {
           ui.text(doc.path, { size: 12, color: "text-weak", grow: 1, minW: 0, wrap: true }),
         ])
         controls = ui.col({ gap: 12, shrink: false }, [
-          ui.col({ px: 16, gap: 5 }, [
-            controls,
-            canExpand ? ui.row({ align: "center", gap: 8 }, [
-              filePath,
-              ui.button({
-                text: expanded ? "Collapse" : "Expand", size: "small", cursor: "pointer", shrink: false,
-                help: expanded ? "Keep tasks visible below the plan" : "Scroll the plan and tasks together",
-                onPress: view.Handler(() => { expanded = !expanded; changed.Fire() }),
-              }),
-            ]) : filePath,
-          ]),
+          ui.col({ px: 16, gap: 5 }, [controls, filePath]),
           ui.divider({ w: "full", color: "border-base", opacity: 0.5 }),
         ])
       } else {
@@ -436,7 +423,7 @@ export default plugin.defineWindow(ctx => {
             }
             if (protocol.planPath.test(path) && !/[\\:\x00-\x1f]/.test(path)) return prefix + path
           }
-          content.push(doc.blocks ? markdown({
+          const body = doc.blocks ? markdown({
             blocks: doc.blocks, components, resolve,
             afterLink: href => planLink(resolve(href))
               ? { text: "\u00a0✎", href: `editor:${href}`, color: "text-weak" }
@@ -452,18 +439,30 @@ export default plugin.defineWindow(ctx => {
               else if (/^https?:\/\//i.test(target)) ctx.GetService("System").OpenExternal(target)
               else workspace.OpenFile(props.sessionId, target, { preview: true })
             },
-          }) : ui.markdown({ source: doc.body, px: 16 }))
+          }) : ui.markdown({ source: doc.body, px: 16 })
+          if (doc.tasks.length) {
+            const headerAndSpacing = 190
+            const maxH = Math.max(84, props.height - headerAndSpacing - 100)
+            content.push(expanded ? body : ui.col({ maxH, clip: true, shrink: false }, [body]))
+            const line = () => ui.divider({ grow: 1, color: "border-base", opacity: 0.5 })
+            content.push(ui.row({ align: "center", gap: 8 }, [
+              line(),
+              ui.button({
+                text: expanded ? "Collapse" : "Expand", size: "small", cursor: "pointer", shrink: false,
+                help: expanded ? "Show a shorter preview" : "Show the full plan",
+                onPress: view.Handler(() => { expanded = !expanded; changed.Fire() }),
+              }),
+              line(),
+            ]))
+          } else content.push(body)
         }
         if (doc.tasks.length) {
-          const split = canExpand && !expanded
-          const section = split ? footer : content
-          if (doc.body) section.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
-          section.push(ui.col({ px: 16, gap: 12, shrink: false }, [
+          content.push(ui.col({ px: 16, gap: 12, shrink: false }, [
             ui.row({ w: "full", mt: 6, align: "center", justify: "between" }, [
               ui.text("Tasks", { size: 15, weight: "bold", color: "text-strong" }),
               ui.text(`${doc.tasks.filter(task => task.done).length}/${doc.tasks.length}`, { size: 15, weight: "bold", color: "text-strong" }),
             ]),
-            ui.col(split ? { h: 100, scrollY: true } : {}, doc.tasks.map(row)),
+            ui.col({}, doc.tasks.map(row)),
           ]))
         }
       } else {
@@ -474,7 +473,6 @@ export default plugin.defineWindow(ctx => {
       return ui.col({ h: "full", py: 16, px: doc ? 0 : 16, gap: doc ? 12 : 16 }, [
         controls,
         ui.col({ grow: 1, scrollY: true, gap: 12 }, content),
-        ...footer,
       ])
     })
   }
