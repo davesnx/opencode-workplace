@@ -240,6 +240,13 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     if (key === plan) {
       expect(render()).toContain("100% steps")
       const nodes = render()
+      const taskPane = expect.objectContaining({ h: 100, scrollY: true })
+      expect(nodes).toContainEqual(taskPane)
+      nodes.find((o: { text?: string }) => o.text === "Expand").onPress()
+      expect(render()).not.toContainEqual(taskPane)
+      expect(render()).toContainEqual(expect.objectContaining({ key: task }))
+      render().find((o: { text?: string }) => o.text === "Collapse").onPress()
+      expect(render()).toContainEqual(taskPane)
       expect(nodes).toContain("Restore scroll position")
       expect(nodes).toContain("owner/repo")
       expect(nodes).toContain("#123")
