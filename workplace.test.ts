@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { check, list, open } from "./documents.ts"
 import * as protocol from "./protocol.ts"
+import { planHistory } from "./sessions.ts"
 
 function success<T>(result: protocol.Result<T>): T {
   if (!result.ok) throw new Error(result.error)
@@ -119,7 +120,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const signal = { Connect() {}, Fire() {}, Version() { return 1 } }
   const connect = mock()
   const panel = mock()
-  const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }],
+  const parent = { ...base, path: plan, absolutePath: `/project/${plan}`, title, tasks: [child], steps: [{ done: true }],
     blocks: [{ kind: "text", heading: 0, spans: [{ text: base.body }] },
       { kind: "list", children: [{ kind: "item", marker: true, children: [
         { kind: "text", heading: 0, spans: [{ text: "Finished", bold: true }] },
@@ -134,7 +135,24 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     OpenFile: mock(),
     OpenDraft: mock(),
     Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
-    OnEvent: () => ({ Connect: connect }), RequestAsync: async () => ({}),
+    OpenAsync: mock(async (_spec: { items: unknown[] }) => "ses_edit"),
+    Open: mock(),
+    OnEvent: () => ({ Connect: connect }),
+    RequestAsync: async (_method: string, path: string) => {
+      if (path === "/api/location") return { ok: true, json: { directory: "/project", project: { id: "project" } } }
+      if (path.startsWith("/api/session?project=project&")) return { ok: true, json: {
+        cursor: {}, data: ["edit", "other", "read"].map(title => ({
+          id: `ses_${title}`, title, time: { updated: 1 }, location: { directory: "/linked" },
+        })),
+      } }
+      if (path.includes("ses_edit") && !path.includes("cursor=")) return { ok: true, json: { cursor: { next: "older" }, data: [
+        { type: "location-switched", previous: { projectID: "project", location: { directory: "/project" } } },
+      ] } }
+      const part = path.includes("ses_edit")
+        ? { name: "patch", state: { status: "completed", input: {}, metadata: { files: [{ file: task }] } } }
+        : { name: path.includes("ses_read") ? "workplace_open" : "read", state: { status: "completed", input: { path: plan } } }
+      return { ok: true, json: { cursor: {}, data: [{ type: "assistant", content: [{ type: "tool", ...part }] }] } }
+    },
     RpcAsync: async (_: string, method: string, input: { path?: string }) => {
       if (method === "open") expect(input).toHaveProperty("format", "blocks")
       if (++calls <= 2) return { ok: false, json: { type: "rpc.unavailable" } }
@@ -174,8 +192,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(overrides).toContainEqual({ kind: "2:Steps" })
   expect(JSON.stringify(overrides)).toContain("false:ts:- [x] literal")
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("const components")).replace("export default ", ""))
-  new Function("plugin", "task", "ui", "protocol", "markdown", js)(
-    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown,
+  new Function("plugin", "task", "ui", "protocol", "markdown", "planHistory", js)(
+    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown, planHistory,
   )
   const view = panel.mock.calls[0][0]
   const bodies = new Map<string, unknown>()
@@ -247,6 +265,13 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     await job
     if (key === plan) {
       expect(render()).toContain("100% steps")
+      render().find((o: { key?: string }) => o.key === "plan-sessions").onPress()
+      await job
+      expect(server.OpenAsync.mock.calls[0][0].items).toEqual([
+        { id: "ses_edit", title: "edit", detail: "Edited" },
+        { id: "ses_read", title: "read", detail: "Read" },
+      ])
+      expect(server.Open).toHaveBeenCalledWith({ sessionId: "ses_edit", server: "remote" })
       const nodes = render()
       const preview = expect.objectContaining({ key: plan, layout: true, clip: true, maxH: 510 })
       expect(nodes).toContainEqual(preview)

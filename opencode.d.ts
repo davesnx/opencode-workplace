@@ -17,6 +17,10 @@ interface WorkplaceSignal<T> { Connect(callback: (value: T) => void): void }
 interface WorkplaceRoute { directory?: string; server?: string }
 interface WorkplaceResponse { ok: boolean; json?: unknown; error?: string }
 interface WorkplaceServices {
+  Menu: {
+    OpenAsync(spec: { anchorKey: string; label: string; align: "end"; items: { id?: string; title: string; detail?: string; enabled?: boolean }[] }): Promise<string | null>
+  }
+  Tabs: { Open(spec: { sessionId: string; server?: string }): string | null }
   Contracts: {
     Use(id: "browser"): {
       Generation(): number
