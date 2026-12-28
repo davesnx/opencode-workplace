@@ -1,5 +1,7 @@
 import { Plugin, Skill } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
+import { lexer, type Token, type Tokens } from "marked"
+import type { Block, Span } from "./protocol.ts"
 import { execFile } from "node:child_process"
 import { lstatSync, watch, type FSWatcher } from "node:fs"
 import { join } from "node:path"
@@ -8,6 +10,49 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import { check, list, open } from "./documents.ts"
 import { fail, message, notePath, object, ok, parseDirectory, planPath, taskPath, type Result } from "./protocol.ts"
+
+function inline(tokens: Token[], style: Omit<Span, "text"> = {}): Span[] {
+  return tokens.flatMap<Span>(token => {
+    switch (token.type) {
+      case "checkbox": return []
+      case "strong": return inline(token.tokens ?? [], { ...style, bold: true })
+      case "em": return inline(token.tokens ?? [], { ...style, italic: true })
+      case "del": return inline(token.tokens ?? [], { ...style, strike: true })
+      case "link": return inline(token.tokens ?? [], { ...style, href: token.href })
+      case "image": return [{ ...style, image: token.href, text: token.text || token.href }]
+      case "codespan": return [{ ...style, mono: true, text: token.text }]
+      case "br": return [{ ...style, text: "\n" }]
+      case "html": return [{ ...style, text: /^<br\s*\/?>$/i.test(token.raw) ? "\n" : token.raw }]
+      case "escape": return [{ ...style, text: token.text }]
+      default: return [{ ...style, text: token.raw.replace(/\n/g, " ") }]
+    }
+  })
+}
+
+function markdown(tokens: Token[]): Block[] {
+  return tokens.flatMap<Block>(token => {
+    switch (token.type) {
+      case "def": case "space": case "checkbox": return []
+      case "hr": return [{ kind: "rule" }]
+      case "blockquote": return [{ kind: "quote", children: markdown(token.tokens ?? []) }]
+      case "list": return [{
+        kind: "list",
+        children: token.items.map((item: Tokens.ListItem, i: number) => ({
+          kind: "item", marker: item.checked ?? (token.ordered ? `${Number(token.start) + i}.` : "•"),
+          children: markdown(item.tokens),
+        })),
+      }]
+      case "table": return [{
+        kind: "table", align: token.align,
+        rows: [token.header, ...token.rows].map(row => row.map((cell: Tokens.TableCell) => inline(cell.tokens))),
+      }]
+      case "code": return [{ kind: "code", language: token.lang?.split(/\s+/)[0] ?? "", content: token.text }]
+      case "heading": return [{ kind: "text", heading: token.depth, spans: inline(token.tokens ?? []) }]
+      case "paragraph": case "text": return [{ kind: "text", heading: 0, spans: inline(token.tokens ?? [token]) }]
+      default: return [{ kind: "text", heading: 0, spans: [{ text: token.raw }] }]
+    }
+  })
+}
 
 async function workplaceRoot(directory: string) {
   try {
@@ -121,7 +166,7 @@ const rpc = Rpc.define({
   id: "workplace",
   methods: {
     list: { input: { type: "object" }, output: { type: "object" } },
-    open: { input: { type: "object", properties: { path: { type: "string" } }, required: ["path"] }, output: { type: "object" } },
+    open: { input: { type: "object", properties: { path: { type: "string" }, format: { type: "string" } }, required: ["path"] }, output: { type: "object" } },
   },
   events: { changed: { schema: { type: "object", properties: { paths: { type: "array", items: { type: "string" } } }, required: ["paths"] } } },
 })
@@ -153,7 +198,9 @@ export default Plugin.define({
       open: async (input: unknown) => {
         if (!object(input) || typeof input.path !== "string") return fail("Invalid path")
         const path = input.path
-        return run((root, folder) => open(root, path, folder))
+        const doc = await run((root, folder) => open(root, path, folder))
+        if (input.format !== "blocks" || !("body" in doc)) return doc
+        return { ...doc, blocks: markdown(lexer(doc.body)) }
       },
     }
     const registration = await ctx.rpc.register(rpc, methods)

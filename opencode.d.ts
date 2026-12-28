@@ -35,11 +35,11 @@ interface WorkplaceServices {
 declare const task: { spawn(run: () => Promise<void>): void; wait(seconds: number): Promise<unknown> }
 declare module "@opencode/ui" {
   type Props = {
-    key?: string; label?: string; help?: string; role?: "button"; cursor?: "pointer"
+    key?: string; label?: string; help?: string; role?: "button" | "heading" | "list" | "listitem"; cursor?: "pointer"
     focusable?: boolean; disabled?: boolean; onPress?: () => void
     w?: number | "full"; h?: number | "full"; minW?: number; maxW?: number
     gap?: number; pad?: number; px?: number; py?: number; pl?: number; pr?: number; mt?: number
-    align?: "center" | "stretch"; justify?: "center" | "between"
+    align?: "start" | "center" | "stretch"; justify?: "center" | "between"
     grow?: number; shrink?: boolean; scrollY?: boolean; wrap?: boolean; truncate?: boolean
     fill?: string; border?: string; borderWidth?: number; radius?: number; hover?: "surface-hover"
     color?: string; size?: number | "small"; weight?: "bold" | "medium" | "regular" | "semibold"
@@ -51,13 +51,23 @@ declare module "@opencode/ui" {
     row: Layout
     col: Layout
     text(text: string, props?: Props): WorkplaceNode
+    rich(items: RichSegment[], props: RichProps): WorkplaceNode
+    image(props: Props & { src: string; preview: boolean }, fallback: WorkplaceNode): WorkplaceNode
     icon(name: string, props?: Props): WorkplaceNode
-    code(props: Props & { content: string }): WorkplaceNode
+    code(props: Props & { content: string; language?: string }): WorkplaceNode
     markdown(props: Props & { source: string }): WorkplaceNode
     button(props: Props & { text: string; onPress: () => void }): WorkplaceNode
     iconButton(props: Props & { icon: string; onPress: () => void }): WorkplaceNode
     divider(props: Props): WorkplaceNode
     progressCircle(props: Props & { percentage: number }): WorkplaceNode
+  }
+  export type RichSegment = {
+    text: string; href?: string; color?: string; bold?: boolean; mono?: boolean
+    italic?: boolean; strike?: boolean; underline?: boolean
+  }
+  export type RichProps = Props & {
+    lineHeight?: number; selectable?: boolean; textAlign?: "start" | "center" | "end"
+    onLink?: (event: { href: string }) => void
   }
   export default ui
 }

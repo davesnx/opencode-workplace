@@ -120,6 +120,10 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const connect = mock()
   const panel = mock()
   const parent = { ...base, path: plan, title, tasks: [child], steps: [{ done: true }],
+    blocks: [{ kind: "text", heading: 0, spans: [{ text: base.body }] },
+      { kind: "list", children: [{ kind: "item", marker: true, children: [
+        { kind: "text", heading: 0, spans: [{ text: "Finished", bold: true }] },
+      ] }] }],
     pullRequests: [pr, `${pr}4`], pullRequestTitles: { [pr]: "Restore scroll position" } }
   const note = ".workplace/status.md"
   let broken = true
@@ -129,6 +133,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
     OnEvent: () => ({ Connect: connect }), RequestAsync: async () => ({}),
     RpcAsync: async (_: string, method: string, input: { path?: string }) => {
+      if (method === "open") expect(input).toHaveProperty("format", "blocks")
       if (++calls <= 2) return { ok: false, json: { type: "rpc.unavailable" } }
       if (input.path === note) {
         if (broken) return { ok: false, json: { message: 'Expected JSON value\n  at ["parentTitle"]' } }
@@ -144,9 +149,27 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const ui = new Proxy({ row: box, col: box }, { get: (target, key) => Reflect.get(target, key) ?? ((x: unknown) => x) })
   const runtime = { wait: async () => 0, spawn: (f: () => Promise<void>) => { job = f() } }
   const src = await Bun.file(join(import.meta.dir, "init.ts")).text()
-  const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("plugin.defineWindow")))
-  new Function("plugin", "task", "ui", "protocol", js)(
-    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol,
+  mock.module("@opencode/ui", () => ({ default: ui }))
+  const { markdown } = await import("./markdown.ts")
+  const overrides = markdown({
+    blocks: [
+      { kind: "text", heading: 2, spans: [{ text: "Steps" }] },
+      { kind: "list", children: [{ kind: "item", marker: false, children: [
+        { kind: "code", language: "ts", content: "- [x] literal" },
+      ] }] },
+    ],
+    components: {
+      heading: ({ level, content }) => ({ kind: `${level}:${content[0].text}` }),
+      task: ({ checked, content }) => ({ kind: `${checked}:${content[0].kind}` }),
+      code: ({ language, content }) => ({ kind: `${language}:${content}` }),
+    },
+    onLink: server.OpenExternal, resolve: href => href,
+  })
+  expect(overrides).toContainEqual({ kind: "2:Steps" })
+  expect(JSON.stringify(overrides)).toContain("false:ts:- [x] literal")
+  const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("const components")).replace("export default ", ""))
+  new Function("plugin", "task", "ui", "protocol", "markdown", js)(
+    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown,
   )
   const view = panel.mock.calls[0][0]
   const render = (sessionId = "current") => view.render({ Memo: (_: string, __: string, f: () => unknown) => f(), Handler: (f: unknown) => f }, { sessionId }).flat(Infinity)
@@ -197,7 +220,9 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       expect(nodes).toContain("owner/repo")
       expect(nodes).toContain("#123")
       expect(nodes.indexOf("#1234")).toBeGreaterThan(nodes.indexOf("#123"))
-      expect(nodes.findIndex((o: { source?: string }) => o.source === base.body)).toBeGreaterThan(nodes.indexOf("#1234"))
+      expect(nodes.findIndex((o: { text?: string }) => o.text === base.body)).toBeGreaterThan(nodes.indexOf("#1234"))
+      expect(nodes).toContainEqual(expect.objectContaining({ label: "Completed" }))
+      expect(nodes).toContainEqual(expect.objectContaining({ text: "Finished", bold: true, strike: true }))
       nodes.find((o: { key?: string }) => o.key === pr).onPress()
       expect(server.OpenExternal).toHaveBeenCalledWith(pr)
     } else expect(render()).not.toContain("Pull requests")
@@ -237,6 +262,11 @@ test("shared watchers recover both subscribers and cancel retries on disposal", 
       expect(JSON.parse((await tools.get("workplace_check")!.execute({})).content).warnings).toBeArray()
       expect(JSON.parse((await tools.get("workplace_open")!.execute({ path: "../outside.md" })).content).ok).toBe(false)
       const methods = register.mock.calls[0][1]
+      const path = ".workplace/plans/sample-offline-reading.md"
+      const opened = success(protocol.parseOpen(JSON.parse(JSON.stringify(await methods.open({ path, format: "blocks" }))), path))
+      expect(opened.blocks?.map(b => b.kind)).toEqual(["text", "text", "list", "text", "list", "text", "list", "quote"])
+      expect(protocol.parseOpen({ ...opened, blocks: [{ kind: "item", marker: 1 }] }, path).ok).toBe(false)
+      expect(await methods.open({ path })).not.toHaveProperty("blocks")
       expect(await methods.open({ path: false })).toEqual(protocol.fail("Invalid path"))
       expect(protocol.parseList(await methods.list()).ok).toBe(true)
       const unavailable = await methods.open({ path: "../outside.md" })

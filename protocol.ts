@@ -74,7 +74,48 @@ export function migrationPrompt(group: { lines: string[]; migration: string }) {
 }
 
 export type Listing = { directory: string; documents: Document[]; special: string[]; warnings: string[] }
+export type Span = {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  mono?: boolean
+  strike?: boolean
+  href?: string
+  image?: string
+}
+
+export type Block =
+  | { kind: "text"; spans: Span[]; heading: number }
+  | { kind: "code"; language: string; content: string }
+  | { kind: "rule" }
+  | { kind: "quote" | "list"; children: Block[] }
+  | { kind: "item"; marker: string | boolean; children: Block[] }
+  | { kind: "table"; rows: Span[][][]; align: (string | null)[] }
+
+function spans(value: unknown): value is Span[] {
+  return Array.isArray(value) && value.every(s => object(s) && typeof s.text === "string" &&
+    ["bold", "italic", "mono", "strike"].every(k => s[k] === undefined || typeof s[k] === "boolean") &&
+    ["href", "image"].every(k => s[k] === undefined || typeof s[k] === "string"))
+}
+
+function blocks(value: unknown, depth = 0): value is Block[] {
+  return depth <= 64 && Array.isArray(value) && value.every(b => {
+    if (!object(b)) return false
+    switch (b.kind) {
+      case "rule": return true
+      case "text": return spans(b.spans) && typeof b.heading === "number" && Number.isInteger(b.heading) && b.heading >= 0 && b.heading <= 6
+      case "code": return typeof b.language === "string" && typeof b.content === "string"
+      case "quote": case "list": return blocks(b.children, depth + 1)
+      case "item": return (typeof b.marker === "string" || typeof b.marker === "boolean") && blocks(b.children, depth + 1)
+      case "table": return Array.isArray(b.align) && b.align.every(a => a === null || typeof a === "string") &&
+        Array.isArray(b.rows) && b.rows.every(row => Array.isArray(row) && row.every(spans))
+      default: return false
+    }
+  })
+}
+
 export type OpenDocument = Document & {
+  blocks?: Block[]
   pullRequestTitles: Record<string, string>
   directory: string
   body: string
@@ -205,6 +246,10 @@ export function parseOpen(value: unknown, path: string): Result<OpenDocument> {
     }
   }
   const opened: OpenDocument = { ...doc.value, directory: directory.value, body, absolutePath, warnings: warnings.value, pullRequestTitles }
+  if (value.blocks !== undefined) {
+    if (!blocks(value.blocks)) return fail("open.blocks: invalid Markdown document")
+    opened.blocks = value.blocks
+  }
   if ("parentTitle" in value) {
     if (typeof value.parentTitle !== "string") return fail("open.parentTitle: expected a string")
     opened.parentTitle = value.parentTitle

@@ -1,7 +1,20 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
+import { markdown, type MarkdownComponents } from "./markdown.ts"
 import type { Document, OpenDocument, Summary } from "./protocol.ts"
 import * as protocol from "./protocol.ts"
+
+const components: Partial<MarkdownComponents> = {
+  document: ({ content }) => ui.col({ px: 16, gap: 10, minW: 0 }, content),
+  task: ({ content, checked }) => ui.row({ role: "listitem", align: "start", gap: 8 }, [
+    ui.row({
+      label: checked ? "Completed" : "Incomplete", w: 15, h: 15, mt: 3, shrink: false,
+      radius: 4, borderWidth: 1, border: checked ? "status-success" : "icon-base",
+      align: "center", justify: "center",
+    }, checked ? [ui.icon("check", { size: 12, color: "status-success" })] : []),
+    ui.col({ grow: 1, minW: 0, gap: 6 }, content),
+  ]),
+}
 
 export default plugin.defineWindow(ctx => {
   const layout = ctx.GetService("Layout")
@@ -28,7 +41,7 @@ export default plugin.defineWindow(ctx => {
     const directory = route.directory || ctx.GetService("Composer").Directory()
     if (!directory) return protocol.fail("Open a project to view Workplace.")
     const method = path ? "open" : "list"
-    const input = path ? { path } : {}
+    const input = path ? { path, format: "blocks" } : {}
     const options = { directory, server: route.server }
     let status = "unknown"
     try {
@@ -365,7 +378,29 @@ export default plugin.defineWindow(ctx => {
           ]))
           if (doc.body || doc.tasks.length) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
         }
-        if (doc.body) content.push(ui.markdown({ source: doc.body, px: 16 }))
+        if (doc.body) {
+          const resolve = (href: string) => {
+            if (/^https?:\/\/[^\s]+$/i.test(href)) return href
+            if (!href || /^[\/#]/.test(href) || /[:\\\x00-\x1f]/.test(href)) return
+            const parts = doc.path.split("/").slice(0, -1)
+            for (const part of href.split("#")[0].split("/")) {
+              if (part === "..") {
+                if (!parts.length) return
+                parts.pop()
+              } else if (part && part !== ".") parts.push(part)
+            }
+            return doc.absolutePath.slice(0, -doc.path.length) + parts.join("/")
+          }
+          content.push(doc.blocks ? markdown({
+            blocks: doc.blocks, components, resolve,
+            onLink: href => {
+              const target = resolve(href)
+              if (!target) return
+              if (/^https?:\/\//i.test(target)) ctx.GetService("System").OpenExternal(target)
+              else workspace.OpenFile(props.sessionId, target, { preview: true })
+            },
+          }) : ui.markdown({ source: doc.body, px: 16 }))
+        }
         if (doc.tasks.length) {
           if (doc.body) content.push(ui.divider({ w: "full", color: "border-base", opacity: 0.5 }))
           content.push(ui.col({ px: 16, gap: 12 }, [
