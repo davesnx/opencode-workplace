@@ -55,6 +55,7 @@ function parse(path: string, text: string, directory: string) {
       parent = `${directory}/plans/${plan[1]}`
     }
   }
+  if (!special && !task && (!state || /^unset$/i.test(state))) state = "Todo"
   const done = /^(done|complete|completed|closed)$/i.test(state)
   const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine && !linkLines.has(i)).join("\n").replace(/^(?:[ \t]*\n)+/, "")
   return { path, title, task, special, parent, state, done, steps, body, pullRequests: [...pullRequests], pullRequestTitles }

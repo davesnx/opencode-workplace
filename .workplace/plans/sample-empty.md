@@ -2,4 +2,4 @@
 
 Decide whether readers should join by invitation or through a public link. This fixture intentionally has no tasks or checklist.
 
-Add `Status: Todo` below the title to clear the sample warning.
+With no status specified, this plan appears under Todo.

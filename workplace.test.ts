@@ -311,6 +311,9 @@ test("nested Workplace paths keep plan links and notes inside the configured dir
     await Bun.write(join(root, directory, "status.md"), "# Notes")
     const listing = success(protocol.parseList(success(await list(root, directory))))
     expect(listing.documents.map(doc => doc.title)).toEqual(["Example", "notes"])
+    expect(listing.documents.map(doc => doc.state)).toEqual(["Todo", "Todo"])
+    await Bun.write(join(root, directory, "plans/notes.markdown"), "Status: Unset")
+    expect(success(await open(root, listing.documents[1].path, directory)).state).toBe("Todo")
     expect(listing.documents[0].pullRequests).toEqual([pr, `${pr}5`])
     const opened = success(await open(root, listing.documents[0].path, directory))
     expect(opened.body).toBe(body)
@@ -318,7 +321,7 @@ test("nested Workplace paths keep plan links and notes inside the configured dir
     expect(listing.special).toEqual(["docs/team/status.md"])
     await Bun.write(join(root, directory, "status.md"), new Uint8Array([255]))
     expect(success(await check(root, directory)).warnings).toEqual([
-      "docs/team/plans/example.md: Missing Status: field", "docs/team/status.md: Invalid UTF-8",
+      "docs/team/status.md: Invalid UTF-8",
     ])
     const path = listing.documents[0].tasks[0].path
     expect(success(protocol.parseOpen(success(await open(root, path, directory)), path)).parentTitle).toBe("Example")

@@ -7,7 +7,7 @@ Stop on errors. Read `AGENTS.md` there if present. If local rules conflict
 with the file layout or status source below, flag the conflict before writing.
 
 Pass a returned project-relative `path` to `workplace_open` to read a document.
-Run `workplace_check` to find unreadable files, broken task links and missing statuses.
+Run `workplace_check` to find unreadable files, broken task links and missing task statuses.
 These tools are read-only. Use normal file tools for requested changes.
 Read the original Markdown before editing. The viewer strips metadata.
 
@@ -17,7 +17,8 @@ Read the original Markdown before editing. The viewer strips metadata.
   changes. Use `plans/<slug>.md` for new plans. Every `.md` or `.markdown`
   file directly in `plans/` appears in the plans list, including briefs and specs.
 - Put `Status: Todo`, `Status: In Progress`, `Status: Blocked` or `Status: Done`
-  below each plan or task title. Update it when the state changes.
+  below the title. Plans default to Todo when the status is missing or `Unset`.
+  Always specify a task status. Update it when the state changes.
 - When a pull request implements a plan, link it below the plan title using
   its title or a short description as the label:
   `PR: [Restore scroll position](https://github.com/owner/repo/pull/123)`. Use one line
