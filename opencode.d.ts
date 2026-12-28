@@ -60,6 +60,7 @@ declare module "@opencode/ui" {
     rich(items: RichSegment[], props: RichProps): WorkplaceNode
     image(props: Props & { src: string; preview: boolean }, fallback: WorkplaceNode): WorkplaceNode
     icon(name: string, props?: Props): WorkplaceNode
+    checkbox(props: Props & { text: string; checked: boolean; presentation: boolean }): WorkplaceNode
     code(props: Props & { content: string; language?: string }): WorkplaceNode
     markdown(props: Props & { source: string }): WorkplaceNode
     button(props: Props & { text: string; onPress: () => void }): WorkplaceNode

@@ -224,6 +224,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       expect(nodes.indexOf("#1234")).toBeGreaterThan(nodes.indexOf("#123"))
       expect(nodes.findIndex((o: { text?: string }) => o.text === base.body)).toBeGreaterThan(nodes.indexOf("#1234"))
       expect(nodes).toContainEqual(expect.objectContaining({ label: "Completed" }))
+      expect(nodes).toContainEqual(expect.objectContaining({ checked: true, presentation: true }))
       expect(nodes).toContainEqual(expect.objectContaining({ text: "Finished", bold: true, strike: true }))
       nodes.find((o: { key?: string }) => o.key === pr).onPress()
       expect(browser.open).toHaveBeenCalledWith("current", pr)

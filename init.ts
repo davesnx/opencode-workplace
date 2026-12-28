@@ -7,11 +7,9 @@ import * as protocol from "./protocol.ts"
 const components: Partial<MarkdownComponents> = {
   document: ({ content }) => ui.col({ px: 16, gap: 10, minW: 0 }, content),
   task: ({ content, checked }) => ui.row({ role: "listitem", align: "start", gap: 8 }, [
-    ui.row({
-      label: checked ? "Completed" : "Incomplete", w: 15, h: 15, mt: 3, shrink: false,
-      radius: 4, borderWidth: 1, border: checked ? "status-success" : "icon-base",
-      align: "center", justify: "center",
-    }, checked ? [ui.icon("check", { size: 12, color: "status-success" })] : []),
+    ui.row({ label: checked ? "Completed" : "Incomplete", h: 21, align: "center", shrink: false }, [
+      ui.checkbox({ text: "", checked, presentation: true }),
+    ]),
     ui.col({ grow: 1, minW: 0, gap: 6 }, content),
   ]),
 }
