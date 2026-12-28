@@ -140,7 +140,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       if (++calls <= 2) return { ok: false, json: { type: "rpc.unavailable" } }
       if (input.path === note) {
         if (broken) return { ok: false, json: { message: 'Expected JSON value\n  at ["parentTitle"]' } }
-        const spans = [{ text: "Plan", href: "./plans/example_PLAN.md#steps" }, { text: "Readme", href: "../README.md" }]
+        const href = "./plans/example_PLAN.md#steps"
+        const spans = [{ text: "Plan", href }, { text: " title", bold: true, href }, { text: "Readme", href: "../README.md" }]
         return { ok: true, json: { output: { ...base, special: true, path: note, title: "Status",
           absolutePath: `/project/${note}`, blocks: [{ kind: "text", heading: 0, spans }] } } }
       }
@@ -209,11 +210,16 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(render()).toContain(note)
   const links = render()
   const { onLink } = links.find((o: { onLink?: unknown }) => o.onLink)
+  const pencils = links.filter((o: { text?: string }) => o.text?.trim() === "✎")
+  expect(pencils).toHaveLength(1)
+  onLink(pencils[0])
+  expect(server.OpenFile).toHaveBeenCalledWith("current", `/project/${plan}`, { preview: false })
+  expect(render()).toContain(note)
   onLink(links.find((o: { text?: string }) => o.text === "Readme"))
   expect(server.OpenFile).toHaveBeenCalledWith("current", "/project/README.md", { preview: true })
   onLink(links.find((o: { text?: string }) => o.text === "Plan"))
   await job
-  expect(server.OpenFile).toHaveBeenCalledTimes(1)
+  expect(server.OpenFile).toHaveBeenCalledTimes(2)
   expect(render()).toContain(plan)
   await render().find((o: { label?: string }) => o.label === "Workplace").onPress()
   expect(render()).toContain("0/1 tasks")

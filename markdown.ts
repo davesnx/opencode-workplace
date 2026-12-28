@@ -64,11 +64,12 @@ export const defaults: MarkdownComponents = {
   }),
 }
 
-export function markdown({ blocks, components, onLink, resolve }: {
+export function markdown({ blocks, components, onLink, resolve, afterLink }: {
   blocks: Block[]
   components?: Partial<MarkdownComponents>
   onLink: (href: string) => void
   resolve: (href: string) => string | undefined
+  afterLink?: (href: string) => RichSegment | undefined
 }) {
   const render = { ...defaults, ...components }
   const text: RichProps = {
@@ -79,7 +80,15 @@ export function markdown({ blocks, components, onLink, resolve }: {
     return blocks.map((block, index) => {
       const at = { depth, index }
       function segments(spans: Span[]) {
-        return spans.map(span => render.span({ content: span.text, span, checked }))
+        const items: RichSegment[] = []
+        for (const [i, span] of spans.entries()) {
+          items.push(render.span({ content: span.text, span, checked }))
+          if (span.href && span.href !== spans[i + 1]?.href) {
+            const extra = afterLink?.(span.href)
+            if (extra) items.push(extra)
+          }
+        }
+        return items
       }
       switch (block.kind) {
         case "text": {

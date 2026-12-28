@@ -404,27 +404,33 @@ export default plugin.defineWindow(ctx => {
             }
             return root + parts.join("/")
           }
+          const planLink = (target?: string) => {
+            const prefix = `${doc.directory}/`
+            if (!target?.startsWith(root + prefix)) return
+            const relative = target.slice(root.length + prefix.length).split("?")[0]
+            let path: string
+            try {
+              path = decodeURIComponent(relative)
+            } catch {
+              path = relative
+            }
+            if (protocol.planPath.test(path) && !/[\\:\x00-\x1f]/.test(path)) return prefix + path
+          }
           content.push(doc.blocks ? markdown({
             blocks: doc.blocks, components, resolve,
+            afterLink: href => planLink(resolve(href))
+              ? { text: "\u00a0✎", href: `editor:${href}`, color: "text-weak" }
+              : undefined,
             onLink: href => {
-              const target = resolve(href)
+              const editor = href.startsWith("editor:")
+              const target = resolve(editor ? href.slice(7) : href)
               if (!target) return
-              if (/^https?:\/\//i.test(target)) return ctx.GetService("System").OpenExternal(target)
-              const prefix = `${doc.directory}/`
-              if (target.startsWith(root + prefix)) {
-                const relative = target.slice(root.length + prefix.length).split("?")[0]
-                let path: string
-                try {
-                  path = decodeURIComponent(relative)
-                } catch {
-                  path = relative
-                }
-                if (protocol.planPath.test(path) && !/[\\:\x00-\x1f]/.test(path)) {
-                  task.spawn(async () => { await load(prefix + path) })
-                  return
-                }
-              }
-              workspace.OpenFile(props.sessionId, target, { preview: true })
+              const plan = planLink(target)
+              if (editor) {
+                if (plan) workspace.OpenFile(props.sessionId, root + plan, { preview: false })
+              } else if (plan) task.spawn(async () => { await load(plan) })
+              else if (/^https?:\/\//i.test(target)) ctx.GetService("System").OpenExternal(target)
+              else workspace.OpenFile(props.sessionId, target, { preview: true })
             },
           }) : ui.markdown({ source: doc.body, px: 16 }))
         }
