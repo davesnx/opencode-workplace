@@ -123,9 +123,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     pullRequests: [pr, `${pr}4`], pullRequestTitles: { [pr]: "Restore scroll position" } }
   const note = ".workplace/status.md"
   let broken = true
-  let enabled = true
   const server = {
-    Value: () => ({ Get: () => enabled, Set: (value: boolean) => { enabled = value }, Version: () => 1 }),
     OpenExternal: mock(),
     OpenDraft: mock(),
     Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
@@ -151,7 +149,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol,
   )
   const view = panel.mock.calls[0][0]
-  const render = () => view.render({ Memo: (_: string, __: string, f: () => unknown) => f(), Handler: (f: unknown) => f }, {}).flat(Infinity)
+  const render = (sessionId = "current") => view.render({ Memo: (_: string, __: string, f: () => unknown) => f(), Handler: (f: unknown) => f }, { sessionId }).flat(Infinity)
   view.onFocus()
   await job
   expect(render()).toContainEqual(expect.objectContaining({ icon: "file:status.md", text: "status" }))
@@ -168,8 +166,10 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(server.OpenDraft).toHaveBeenCalledWith({ directory: "/project", serverKey: "remote", prompt: expect.stringContaining("Repair only missing or broken Plan:") })
   expect(server.OpenDraft.mock.calls[0][0].prompt).toContain(".workplace/tasks/old.md")
   expect(server.OpenDraft.mock.calls[0][0].prompt).not.toContain(task)
-  render().find((o: { text?: string }) => o.text === "Hide").onPress()
-  expect(enabled).toBe(false)
+  const close = expect.objectContaining({ label: "Close warnings" })
+  render().find((o: { label?: string }) => o.label === "Close warnings").onPress()
+  expect(render()).not.toContainEqual(close)
+  expect(render("other")).toContainEqual(close)
   expect(render()).not.toContainEqual(skipped)
   await render().find((o: { icon?: string }) => o.icon === "file:status.md").onPress()
   expect(render()).toContain("There has been a problem with opening this file.")
@@ -181,7 +181,11 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(render()).toContain(note)
   await render().find((o: { label?: string }) => o.label === "Workplace").onPress()
   expect(render()).toContain("0/1 tasks")
-  render().find((o: { text?: string }) => o.text === "Show warnings").onPress()
+  expect(render()).not.toContainEqual(close)
+  view.onClose({ sessionId: "current" })
+  view.onFocus()
+  await job
+  expect(render()).toContainEqual(close)
   expect(render()).toContain("1 unlinked task · 2 files missing status · 1 unreadable file")
   for (const key of [plan, task]) {
     render().find((o: { key?: string }) => o.key === key).onPress()

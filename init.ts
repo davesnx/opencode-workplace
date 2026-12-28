@@ -8,7 +8,7 @@ export default plugin.defineWindow(ctx => {
   const app = ctx.GetService("App")
   const server = ctx.GetService("Server")
   const workspace = ctx.GetService("Workspace")
-  const showWarnings = ctx.GetService("Store").Value("showWarnings", true)
+  const dismissed = new Set<string>()
   let details = false
   const changed = ctx.CreateSignal()
   let documents: Document[] = []
@@ -133,7 +133,10 @@ export default plugin.defineWindow(ctx => {
       visible = true
       refresh()
     },
-    onClose: () => { visible = false },
+    onClose: props => {
+      visible = false
+      dismissed.delete(props.sessionId)
+    },
     render: (view, props) => {
       if (!visible) {
         visible = true
@@ -162,7 +165,7 @@ export default plugin.defineWindow(ctx => {
   }
 
   function draw(view: View, props: PanelProps) {
-    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}:${showWarnings.Version()}`, () => {
+    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
       const headerSize = 16
@@ -304,14 +307,14 @@ export default plugin.defineWindow(ctx => {
         })
       }
       const issues = protocol.warningGroups(warnings, doc ? [doc] : documents)
-      if (issues.length) {
+      if (issues.length && !dismissed.has(props.sessionId)) {
         const summary = issues.map(group => group.summary).join(" · ")
-        const toggle = view.Handler(() => {
+        const close = view.Handler(() => {
           details = false
-          showWarnings.Set(!showWarnings.Get())
+          dismissed.add(props.sessionId)
           changed.Fire()
         })
-        content.push(ui.col({ px: doc ? 16 : 0 }, showWarnings.Get() ? [
+        content.push(ui.col({ px: doc ? 16 : 0 }, [
           ui.col({ pad: 10, gap: 8, border: "border-base", borderWidth: 1, radius: 8 }, [
             ui.row({ align: "center", gap: 8 }, [
               ui.row({
@@ -323,7 +326,7 @@ export default plugin.defineWindow(ctx => {
                 ui.text(summary, { size: 13, weight: "semibold", grow: 1, minW: 0, wrap: true }),
                 ui.icon(details ? "chevron-down" : "chevron-right", { size: 14, color: "text-weak" }),
               ]),
-              ui.button({ text: "Hide", size: "small", help: "Hide warnings in all projects", onPress: toggle }),
+              ui.iconButton({ icon: "close", label: "Close warnings", size: "small", help: "Dismiss until you reopen Workplace", onPress: close }),
             ]),
             ...(details ? issues.map(group => ui.col({ gap: 6 }, [
               ui.text(group.description, { size: 13, wrap: true }),
@@ -338,7 +341,7 @@ export default plugin.defineWindow(ctx => {
               })])] : []),
             ])) : []),
           ]),
-        ] : [ui.row({}, [ui.button({ text: "Show warnings", size: "small", onPress: toggle })])]))
+        ]))
       }
       if (doc) {
         if (doc.pullRequests.length) {

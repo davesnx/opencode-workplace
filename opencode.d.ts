@@ -9,7 +9,7 @@ interface WorkplacePanel {
   width: number
   icon: string
   onFocus(): void
-  onClose(): void
+  onClose(props: PanelProps): void
   render(view: View, props: PanelProps): WorkplaceNode
 }
 interface WorkplaceNode { readonly kind: string }
@@ -17,7 +17,6 @@ interface WorkplaceSignal<T> { Connect(callback: (value: T) => void): void }
 interface WorkplaceRoute { directory?: string; server?: string }
 interface WorkplaceResponse { ok: boolean; json?: unknown; error?: string }
 interface WorkplaceServices {
-  Store: { Value(name: string, initial: boolean): { Get(): boolean; Set(value: boolean): void; Version(): number } }
   System: { OpenExternal(url: string): void }
   Layout: {
     OpenPanel(id: string): void
