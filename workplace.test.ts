@@ -127,7 +127,9 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     pullRequests: [pr, `${pr}4`], pullRequestTitles: { [pr]: "Restore scroll position" } }
   const note = ".workplace/status.md"
   let broken = true
+  const browser = { canOpen: () => true, open: mock() }
   const server = {
+    Use: () => ({ Generation: () => 1, Get: () => browser }),
     OpenExternal: mock(),
     OpenDraft: mock(),
     Route: () => ({ directory: "/project", server: "remote" }), RouteChanged: signal, Connected: signal,
@@ -224,7 +226,14 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       expect(nodes).toContainEqual(expect.objectContaining({ label: "Completed" }))
       expect(nodes).toContainEqual(expect.objectContaining({ text: "Finished", bold: true, strike: true }))
       nodes.find((o: { key?: string }) => o.key === pr).onPress()
+      expect(browser.open).toHaveBeenCalledWith("current", pr)
+      expect(server.OpenExternal).not.toHaveBeenCalled()
+      browser.canOpen = () => false
+      const unavailable = render()
+      expect(unavailable.find((o: { key?: string }) => o.key === pr).disabled).toBe(true)
+      unavailable.find((o: { icon?: string }) => o.icon === "arrow-up-right").onPress()
       expect(server.OpenExternal).toHaveBeenCalledWith(pr)
+      expect(browser.open).toHaveBeenCalledTimes(1)
     } else expect(render()).not.toContain("Pull requests")
   }
   title = "Renamed"

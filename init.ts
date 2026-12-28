@@ -18,6 +18,7 @@ const components: Partial<MarkdownComponents> = {
 
 export default plugin.defineWindow(ctx => {
   const layout = ctx.GetService("Layout")
+  const browser = ctx.GetService("Contracts").Use("browser")
   const app = ctx.GetService("App")
   const server = ctx.GetService("Server")
   const workspace = ctx.GetService("Workspace")
@@ -178,7 +179,7 @@ export default plugin.defineWindow(ctx => {
   }
 
   function draw(view: View, props: PanelProps) {
-    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}`, () => {
+    return view.Memo("workplace", `${props.sessionId}:${changed.Version()}:${browser.Generation()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
       const headerSize = 16
@@ -358,21 +359,30 @@ export default plugin.defineWindow(ctx => {
       }
       if (doc) {
         if (doc.pullRequests.length) {
+          const canOpen = browser.Get()?.canOpen(props.sessionId) ?? false
           content.push(ui.col({ px: 16, gap: 4 }, [
             ui.text("Pull requests", { size: 13, weight: "medium", color: "text-weak" }),
             ...doc.pullRequests.map(url => {
               const [, , , owner, repo, , number] = url.split("/")
               const title = doc.pullRequestTitles[url] ?? `${owner}/${repo}`
-              return ui.row({
-                key: url, role: "button", focusable: true, cursor: "pointer", hover: "surface-hover",
-                label: `Open ${owner}/${repo} #${number}: ${title}`, help: url,
-                align: "center", radius: 6, gap: 8, py: 6, px: 4,
-                onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
-              }, [
-                ui.icon("branch", { size: 15, color: "#818cf8" }),
-                ui.text(title, { size: 14, grow: 1, minW: 0, truncate: true, help: title }),
-                ui.text(`#${number}`, { size: 13, color: "text-weak", shrink: false }),
-                ui.icon("arrow-up-right", { size: 13, color: "text-weak" }),
+              return ui.row({ align: "center", gap: 4 }, [
+                ui.row({
+                  key: url, role: "button", focusable: true, disabled: !canOpen,
+                  cursor: canOpen ? "pointer" : undefined, hover: canOpen ? "surface-hover" : undefined,
+                  label: `Open ${owner}/${repo} #${number} in OpenCode: ${title}`,
+                  help: canOpen ? url : "OpenCode browser unavailable in this session",
+                  grow: 1, minW: 0, align: "center", radius: 6, gap: 8, py: 6, px: 4,
+                  onPress: view.Handler(() => browser.Get()?.open(props.sessionId, url)),
+                }, [
+                  ui.icon("branch", { size: 15, color: "#818cf8" }),
+                  ui.text(title, { size: 14, grow: 1, minW: 0, truncate: true, help: title }),
+                  ui.text(`#${number}`, { size: 13, color: "text-weak", shrink: false }),
+                ]),
+                ui.iconButton({
+                  icon: "arrow-up-right", size: "small", label: `Open ${owner}/${repo} #${number} in default browser`,
+                  help: "Open in default browser",
+                  onPress: view.Handler(() => ctx.GetService("System").OpenExternal(url)),
+                }),
               ])
             }),
           ]))

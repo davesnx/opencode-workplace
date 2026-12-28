@@ -17,6 +17,12 @@ interface WorkplaceSignal<T> { Connect(callback: (value: T) => void): void }
 interface WorkplaceRoute { directory?: string; server?: string }
 interface WorkplaceResponse { ok: boolean; json?: unknown; error?: string }
 interface WorkplaceServices {
+  Contracts: {
+    Use(id: "browser"): {
+      Generation(): number
+      Get(): { canOpen(session: string): boolean; open(session: string, url: string): void } | null
+    }
+  }
   System: { OpenExternal(url: string): void }
   Layout: {
     OpenPanel(id: string): void
