@@ -125,7 +125,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const panel = mock()
   const parent = { ...base, path: plan, absolutePath: `/project/${plan}`, title, sessionIds: ["ses_plan"],
     tasks: [{ ...child, sessionIds: ["ses_plan", "ses_edit"] }], steps: [{ done: true }],
-    blocks: [{ kind: "text", heading: 0, spans: [{ text: base.body }] },
+    blocks: [{ kind: "text", heading: 0, spans: [{ text: base.body }, { text: "\nStep".repeat(21) + "\n" + "計画".repeat(12) }] },
       { kind: "list", children: [{ kind: "item", marker: true, children: [
         { kind: "text", heading: 0, spans: [{ text: "Finished", bold: true }] },
       ] }] }],
@@ -167,7 +167,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const runtime = { wait: async () => 0, spawn: (f: () => Promise<void>) => { job = f() } }
   const src = await Bun.file(join(import.meta.dir, "init.ts")).text()
   mock.module("@opencode/ui", () => ({ default: ui }))
-  const { markdown } = await import("./markdown.ts")
+  const { markdown, estimatedHeight } = await import("./markdown.ts")
   const overrides = markdown({
     blocks: [
       { kind: "text", heading: 2, spans: [{ text: "Steps" }] },
@@ -185,19 +185,19 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(overrides).toContainEqual({ kind: "2:Steps" })
   expect(JSON.stringify(overrides)).toContain("false:ts:- [x] literal")
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("const components")).replace("export default ", ""))
-  new Function("plugin", "task", "ui", "protocol", "markdown", js)(
-    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown,
+  new Function("plugin", "task", "ui", "protocol", "markdown", "estimatedHeight", js)(
+    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown, estimatedHeight,
   )
   const view = panel.mock.calls[0][0]
   const bodies = new Map<string, unknown>()
-  const render = (sessionId = "current", height = 800) => view.render({
+  const render = (sessionId = "current", height = 800, width = 400) => view.render({
     Handler: (f: unknown) => f,
     Memo(key: string, version: string, build: () => unknown) {
       if (key !== "workplace-body") return build()
       if (!bodies.has(version)) bodies.set(version, build())
       return bodies.get(version)
     },
-  }, { sessionId, height }).flat(Infinity)
+  }, { sessionId, height, width }).flat(Infinity)
   view.onFocus()
   await job
   expect(render()).toContainEqual(expect.objectContaining({ icon: "file:status.md", text: "status" }))
@@ -266,6 +266,12 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       ])
       expect(server.Open).toHaveBeenCalledWith({ sessionId: "ses_edit", server: "remote" })
       const nodes = render()
+      const toggle = expect.objectContaining({ key: `${plan}:toggle` })
+      const fits = render("current", 804)
+      expect(fits).not.toContainEqual(toggle)
+      expect(render("current", 804, 320)).toContainEqual(toggle)
+      expect(fits).not.toContainEqual(expect.objectContaining({ key: plan, clip: true }))
+      expect(fits).toContain("Tasks")
       const preview = expect.objectContaining({ key: plan, layout: true, clip: true, maxH: 510 })
       expect(nodes).toContainEqual(preview)
       expect(render("current", 700)).toContainEqual(expect.objectContaining({ clip: true, maxH: 410 }))
@@ -275,6 +281,7 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       expect(nodes.indexOf(expand)).toBeLessThan(nodes.indexOf("Tasks"))
       expand.onPress()
       const expanded = render()
+      expect(render("current", 804)).not.toContainEqual(toggle)
       expect(expanded).toContainEqual(expect.objectContaining({ key: plan, layout: true, clip: true, maxH: undefined }))
       const finished = (o: { text?: string }) => o.text === "Finished"
       expect(expanded.find(finished)).toBe(nodes.find(finished))

@@ -22,10 +22,42 @@ export type MarkdownComponents = {
   cell: Component<RichSegment[], TextProps & { header: boolean; column: number }>
 }
 
+const headingSizes = [14, 21, 18, 16, 15, 14, 13]
+
+export function estimatedHeight(blocks: Block[], width: number, gap = 10): number {
+  function lines(text: string, available: number, size: number) {
+    const columns = Math.max(1, Math.floor(available / (size * 0.52)))
+    return text.split("\n").reduce((n, line) => {
+      const cells = line.replace(/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff01-\uff60]/g, "  ").length
+      return n + Math.max(1, Math.ceil(cells / columns))
+    }, 0)
+  }
+  return blocks.reduce((height, block, index) => {
+    if (index) height += gap
+    switch (block.kind) {
+      case "text": {
+        const size = headingSizes[block.heading]
+        const text = block.spans.filter(s => !s.image).map(s => s.text).join("")
+        const images = block.spans.filter(s => s.image).length
+        const lineHeight = block.heading ? size + 6 : 21
+        return height + (block.heading && index ? 8 : 0) + images * 180 +
+          (text ? lines(text, width, size) * lineHeight : 0)
+      }
+      case "rule": return height + 1
+      case "code": return height + 24 + lines(block.content, width - 24, 14) * 21
+      case "table": return height + block.rows.reduce((sum, row) => sum + 12 + 21 * Math.max(1,
+        ...row.map(cell => lines(cell.map(s => s.text).join(""), width / row.length - 10, 13))), 0)
+      case "quote": return height + estimatedHeight(block.children, width - 11, 8)
+      case "list": return height + estimatedHeight(block.children, width, 6)
+      case "item": return height + estimatedHeight(block.children, width - 21, 6)
+    }
+  }, 0)
+}
+
 export const defaults: MarkdownComponents = {
   document: ({ content }) => ui.col({ gap: 10, minW: 0 }, content),
   heading: ({ content, props, index, level }) => {
-    const size = [14, 21, 18, 16, 15, 14, 13][level]
+    const size = headingSizes[level]
     return ui.rich(content, {
       ...props, role: "heading", size, lineHeight: size + 6, weight: "bold",
       color: "text-strong", mt: index === 0 ? 0 : 8,

@@ -1,6 +1,6 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
-import { markdown, type MarkdownComponents } from "./markdown.ts"
+import { estimatedHeight, markdown, type MarkdownComponents } from "./markdown.ts"
 import type { Document, OpenDocument, Summary } from "./protocol.ts"
 import * as protocol from "./protocol.ts"
 
@@ -204,7 +204,7 @@ export default plugin.defineWindow(ctx => {
   }
 
   function draw(view: View, props: PanelProps) {
-    return view.Memo("workplace", `${props.sessionId}:${props.height}:${changed.Version()}:${browser.Generation()}`, () => {
+    return view.Memo("workplace", `${props.sessionId}:${props.width}:${props.height}:${changed.Version()}:${browser.Generation()}`, () => {
       if (failure) return problem(view, failure.path, failure.message)
       const doc = selected
       const headerSize = 16
@@ -469,9 +469,12 @@ export default plugin.defineWindow(ctx => {
               else workspace.OpenFile(props.sessionId, target, { preview: true })
             },
           }) : ui.markdown({ source: doc.body, px: 16 }))
-          if (doc.tasks.length) {
-            const headerAndSpacing = 190
-            const maxH = expanded ? undefined : Math.max(84, props.height - headerAndSpacing - 100)
+          const headerAndSpacing = 190
+          const limit = Math.max(84, props.height - headerAndSpacing - 100)
+          if (doc.tasks.length && estimatedHeight(
+            doc.blocks ?? [{ kind: "text", heading: 0, spans: [{ text: doc.body }] }], props.width - 32,
+          ) > limit) {
+            const maxH = expanded ? undefined : limit
             content.push(ui.col({ key: doc.path, layout: true, maxH, clip: true, shrink: false }, [body]))
             const line = () => ui.divider({ grow: 1, color: "border-base", opacity: 0.5 })
             content.push(ui.row({ key: `${doc.path}:toggle`, layout: true, align: "center", gap: 8 }, [

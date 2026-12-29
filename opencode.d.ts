@@ -2,7 +2,7 @@ interface View {
   Memo<T>(key: string, version: string, render: () => T): T
   Handler(run: () => void): () => void
 }
-interface PanelProps { sessionId: string; height: number }
+interface PanelProps { sessionId: string; width: number; height: number }
 interface WorkplacePanel {
   id: string
   title: string
