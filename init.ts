@@ -272,11 +272,12 @@ export default plugin.defineWindow(ctx => {
         controls = ui.col({ gap: 12, shrink: false }, [
           ui.col({ px: 16, gap: 5 }, [controls, doc.special || doc.task ? filePath : ui.row({ align: "center", gap: 6 }, [
             ui.col({ grow: 1, minW: 0 }, [filePath]),
-            ui.button({
-              key: "plan-sessions", text: "…", size: "small", cursor: "pointer",
+            ui.row({
+              key: "plan-sessions", role: "button", focusable: true, cursor: "pointer",
+              w: 28, h: 24, align: "center", justify: "center", hover: "surface-hover", radius: 4,
               label: "Plan sessions", help: "Sessions recorded on this plan and its tasks",
               onPress: view.Handler(() => task.spawn(() => showSessions(doc))),
-            }),
+            }, [ui.text("…", { size: 16 })]),
           ])]),
           ui.divider({ w: "full", color: "border-base", opacity: 0.5 }),
         ])
