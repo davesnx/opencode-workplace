@@ -307,7 +307,7 @@ export default plugin.defineWindow(ctx => {
         }, [
           ...(item.task ? [symbol(statusOf(item))] : []),
           ui.text(item.title, {
-            size: 14, grow: 1, minW: 0, wrap: true, maxLines: 2,
+            size: 14, grow: 1, minW: 0, truncate: true,
             help: item.task ? `${item.title} · ${statusOf(item)} · ${item.path.split("/").pop()}` : `${item.title} · ${item.path}`,
           }),
           ...(units.length ? [
