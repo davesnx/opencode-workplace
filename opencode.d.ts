@@ -1,6 +1,7 @@
 interface View {
   Memo<T>(key: string, version: string, render: () => T): T
   Handler(run: () => void): () => void
+  Handler(run: (event: { entered?: boolean }) => void): (event: { entered?: boolean }) => void
 }
 interface PanelProps { sessionId: string; width: number; height: number }
 interface WorkplacePanel {
@@ -47,6 +48,7 @@ declare module "@opencode/ui" {
   type Props = {
     key?: string; label?: string; help?: string; role?: "button" | "heading" | "list" | "listitem"; cursor?: "pointer"
     focusable?: boolean; disabled?: boolean; onPress?: () => void
+    helpSide?: "top"; helpOpen?: boolean; onHover?: (event: { entered?: boolean }) => void
     w?: number | "full"; h?: number | "full"; minW?: number; maxW?: number; maxH?: number; clip?: boolean
     gap?: number; pad?: number; px?: number; py?: number; pl?: number; pr?: number; mt?: number
     align?: "start" | "center" | "stretch"; justify?: "center" | "between"

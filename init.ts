@@ -23,6 +23,7 @@ export default plugin.defineWindow(ctx => {
   const dismissed = new Set<string>()
   let details = false
   let expanded = false
+  let titleHovered = false
   let documentVersion = 0
   const changed = ctx.CreateSignal()
   let documents: Document[] = []
@@ -97,9 +98,11 @@ export default plugin.defineWindow(ctx => {
     const result = await fetchPage(id, path)
     if (id !== request || !result) return
     if (!result.ok) {
+      titleHovered = false
       failure = { path, message: result.error }
     } else {
       if (selected?.path !== path) {
+        titleHovered = false
         details = false
         expanded = false
       }
@@ -128,6 +131,7 @@ export default plugin.defineWindow(ctx => {
     task.spawn(async () => { await load(failure ? failure.path : selected?.path) })
   }
   app.RouteChanged.Connect(() => {
+    titleHovered = false
     details = false
     expanded = false
     collapsed = {}
@@ -172,6 +176,7 @@ export default plugin.defineWindow(ctx => {
       refresh()
     },
     onClose: props => {
+      titleHovered = false
       visible = false
       expanded = false
       dismissed.delete(props.sessionId)
@@ -247,7 +252,15 @@ export default plugin.defineWindow(ctx => {
                 }, [ui.text(parent, { size: headerSize, minW: 0, shrink: true, truncate: true, help: parent })]),
                 ui.text("/", { size: headerSize, color: "text-weak" }),
               ] : []),
-              ui.text(doc.title, { size: headerSize, grow: 1, minW: 0, truncate: true, help: doc.title }),
+              doc.task || doc.special
+                ? ui.text(doc.title, { size: headerSize, grow: 1, minW: 0, truncate: true, help: doc.title })
+                : ui.row({
+                    grow: 1, minW: 0, help: doc.title, helpSide: "top", helpOpen: titleHovered,
+                    onHover: view.Handler(({ entered }: { entered?: boolean }) => {
+                      titleHovered = entered === true
+                      changed.Fire()
+                    }),
+                  }, [ui.text(doc.title, { size: headerSize, grow: 1, minW: 0, truncate: true })]),
             ]),
             ...doc.special || doc.task ? [] : [ui.row({ align: "center", gap: 5 }, [
               symbol(status),

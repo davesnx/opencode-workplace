@@ -258,6 +258,11 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     await job
     if (key === plan) {
       expect(render()).toContain("100% steps")
+      const header = () => render().find((o: { helpSide?: string }) => o.helpSide === "top")
+      header().onHover({ entered: true })
+      expect(header()).toMatchObject({ help: title, helpOpen: true })
+      header().onHover({ entered: false })
+      expect(header().helpOpen).toBe(false)
       render().find((o: { key?: string }) => o.key === "plan-sessions").onPress()
       await job
       expect(server.OpenAsync.mock.calls[0][0].items).toEqual([
