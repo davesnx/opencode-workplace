@@ -3,7 +3,6 @@ import ui from "@opencode/ui"
 import { markdown, type MarkdownComponents } from "./markdown.ts"
 import type { Document, OpenDocument, Summary } from "./protocol.ts"
 import * as protocol from "./protocol.ts"
-import { planHistory } from "./sessions.ts"
 
 const components: Partial<MarkdownComponents> = {
   document: ({ content }) => ui.col({ px: 16, gap: 10, minW: 0 }, content),
@@ -37,48 +36,21 @@ export default plugin.defineWindow(ctx => {
   let visible = false
   let dirty = false
   let collapsed: Record<string, boolean> = {}
-  let history = planHistory()
-  let search = 0
-  let searching = false
-
-  function cancelSearch() {
-    search++
-    searching = false
-  }
 
   async function showSessions(doc: OpenDocument) {
-    const id = ++search
-    const route = app.Route()
-    const options = { server: route.server, directory: route.directory || ctx.GetService("Composer").Directory() }
-    const active = () => id === search && visible && selected?.absolutePath === doc.absolutePath
-    const get = async (path: string) => {
-      const response = await server.RequestAsync("GET", path, undefined, options)
-      return response.ok ? response.json : undefined
+    const sessions = new Map<string, string>()
+    for (const file of [doc, ...doc.tasks]) {
+      for (const id of file.sessionIds) {
+        if (!sessions.has(id)) sessions.set(id, file.title)
+      }
     }
-    let cursor: string | undefined
-    while (active()) {
-      searching = true
-      changed.Fire()
-      const result = await history(get, doc, active, cursor).catch(() => protocol.fail("History unavailable"))
-      if (id !== search) return
-      searching = false
-      changed.Fire()
-      if (!active()) return
-      const items: { id?: string; title: string; detail?: string; enabled?: boolean }[] = []
-      if (result.ok) {
-        items.push(...result.value.items)
-        cursor = result.value.next
-        if (!items.length) items.push({ title: cursor ? "No matches in this batch" : "No matching sessions", enabled: false })
-        if (result.value.skipped) items.push({ title: `Unavailable sessions: ${result.value.skipped}`, enabled: false })
-        if (cursor) items.push({ id: "older", title: "Search older sessions" })
-      } else items.push({ title: result.error, enabled: false })
-      const picked = await ctx.GetService("Menu").OpenAsync({
-        anchorKey: "plan-sessions", label: "Plan sessions", align: "end", items,
-      })
-      if (!active() || !picked || !result.ok) return
-      if (picked === "older" && cursor) continue
-      if (result.value.items.some(item => item.id === picked)) ctx.GetService("Tabs").Open({ sessionId: picked, server: route.server })
-      return
+    const picked = await ctx.GetService("Menu").OpenAsync({
+      anchorKey: "plan-sessions", label: "Plan sessions", align: "end",
+      items: sessions.size ? Array.from(sessions, ([id, title]) => ({ id, title, detail: id }))
+        : [{ title: "No recorded sessions", enabled: false }],
+    })
+    if (visible && selected === doc && picked && sessions.has(picked)) {
+      ctx.GetService("Tabs").Open({ sessionId: picked, server: app.Route().server })
     }
   }
 
@@ -118,7 +90,6 @@ export default plugin.defineWindow(ctx => {
   }
 
   async function load(path?: string) {
-    if (path !== selected?.path) cancelSearch()
     const id = ++request
     busy = true
     failure = undefined
@@ -157,8 +128,6 @@ export default plugin.defineWindow(ctx => {
     task.spawn(async () => { await load(failure ? failure.path : selected?.path) })
   }
   app.RouteChanged.Connect(() => {
-    cancelSearch()
-    history = planHistory()
     details = false
     expanded = false
     collapsed = {}
@@ -203,7 +172,6 @@ export default plugin.defineWindow(ctx => {
       refresh()
     },
     onClose: props => {
-      cancelSearch()
       visible = false
       expanded = false
       dismissed.delete(props.sessionId)
@@ -305,13 +273,9 @@ export default plugin.defineWindow(ctx => {
           ui.col({ px: 16, gap: 5 }, [controls, doc.special || doc.task ? filePath : ui.row({ align: "center", gap: 6 }, [
             ui.col({ grow: 1, minW: 0 }, [filePath]),
             ui.button({
-              key: "plan-sessions", text: searching ? "Cancel search" : "…", size: "small", cursor: "pointer",
-              label: searching ? "Cancel search" : "Plan sessions", help: "Find sessions that read or edited this plan or its tasks",
-              onPress: view.Handler(() => {
-                if (!searching) return task.spawn(() => showSessions(doc))
-                cancelSearch()
-                changed.Fire()
-              }),
+              key: "plan-sessions", text: "…", size: "small", cursor: "pointer",
+              label: "Plan sessions", help: "Sessions recorded on this plan and its tasks",
+              onPress: view.Handler(() => task.spawn(() => showSessions(doc))),
             }),
           ])]),
           ui.divider({ w: "full", color: "border-base", opacity: 0.5 }),

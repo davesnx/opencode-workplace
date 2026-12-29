@@ -23,6 +23,7 @@ export type Summary = {
   done: boolean
   steps: { done: boolean }[]
   pullRequests: string[]
+  sessionIds: string[]
 }
 export type Document = Summary & { tasks: Summary[] }
 
@@ -156,6 +157,7 @@ export function parseDirectory(value: unknown): Result<string> {
 export const planPath = /^plans\/[^/]+\.(?:md|markdown)$/i
 export const taskPath = /^tasks\/[^/]+\.md$/i
 export const notePath = /^[^./][^/]*\.md$/i
+export const sessionId = /^ses_[a-zA-Z0-9_-]+$/
 
 export function pullRequest(value: unknown, at: string): Result<string> {
   if (typeof value !== "string" || !/^https:\/\/github\.com\/[a-z0-9-]+\/(?!\.{1,2}\/)[a-z0-9_.-]+\/pull\/[1-9]\d*\/?$/i.test(value)) {
@@ -183,7 +185,10 @@ function summary(value: unknown, at: string, prefix: string): Result<Summary> {
   const links = array(value.pullRequests === undefined ? [] : value.pullRequests, `${at}.pullRequests`, pullRequest)
   if (!links.ok) return links
   if ((task || special) && links.value.length) return fail(`${at}: only plans can link pull requests`)
-  return ok({ path, title, task, special, parent, state, done, steps: steps.value, pullRequests: links.value })
+  const ids = array(value.sessionIds === undefined ? [] : value.sessionIds, `${at}.sessionIds`, (id, key) =>
+    typeof id === "string" && sessionId.test(id) ? ok(id) : fail(`${key}: expected a session ID`))
+  if (!ids.ok) return ids
+  return ok({ path, title, task, special, parent, state, done, steps: steps.value, pullRequests: links.value, sessionIds: ids.value })
 }
 
 function document(value: Record<string, unknown>, at: string, prefix: string): Result<Document> {

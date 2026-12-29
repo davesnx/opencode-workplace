@@ -11,6 +11,11 @@ Run `workplace_check` to find unreadable files, broken task links and missing ta
 These tools are read-only. Use normal file tools for requested changes.
 Read the original Markdown before editing. The viewer strips metadata.
 
+When creating or changing a plan, task or project note, add `sessionId: <id>`
+to that file's header in the same edit. Use the current `sessionId` returned
+by `workplace_list`. Keep earlier IDs on separate lines. Skip the line if
+this session is already recorded. Leave files you only read untouched.
+
 ## Plans and tasks
 
 - Create a planning document only on request. Keep the same file as scope

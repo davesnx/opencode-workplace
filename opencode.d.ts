@@ -104,7 +104,7 @@ declare module "@opencode/plugin" {
     name: string
     description: string
     input: object
-    execute(input: unknown): Promise<{ content: string }>
+    execute(input: unknown, context: { sessionID: string }): Promise<{ content: string }>
   }
   interface ServerContext {
     options?: Record<string, unknown>

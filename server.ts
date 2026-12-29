@@ -225,12 +225,12 @@ export default Plugin.define({
           name, description,
           input: { type: "object", additionalProperties: false, ...(name === "workplace_open"
             ? { properties: { path: { type: "string" } }, required: ["path"] } : { properties: {} }) },
-          execute: async input => {
+          execute: async (input, context) => {
             if (name === "workplace_open") return { content: JSON.stringify(await methods.open(input)) }
             const result = await run(async (root, folder) => {
               const listing = await (name === "workplace_check" ? check : list)(root, folder)
               if (!listing.ok) return listing
-              return ok({ root: join(root, folder), ...listing.value })
+              return ok({ root: join(root, folder), ...listing.value, ...(name === "workplace_list" ? { sessionId: context.sessionID } : {}) })
             })
             return { content: JSON.stringify(result) }
           },

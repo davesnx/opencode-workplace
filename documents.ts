@@ -1,13 +1,14 @@
 import { readFile, readdir } from "node:fs/promises"
 import { join, posix } from "node:path"
 import type { Dirent } from "node:fs"
-import { fail, message, notePath, ok, planPath, pullRequest, taskPath, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
+import { fail, message, notePath, ok, planPath, pullRequest, sessionId, taskPath, type Listing, type OpenDocument, type Result, type Summary } from "./protocol.ts"
 
 function parse(path: string, text: string, directory: string) {
   const special = posix.dirname(path) === directory
   const task = posix.dirname(path) === `${directory}/tasks`
   const steps: { done: boolean }[] = []
   const pullRequests = new Set<string>()
+  const sessionIds = new Set<string>()
   const pullRequestTitles: Record<string, string> = {}
   const linkLines = new Set<number>()
   let titleLine = -1
@@ -31,6 +32,13 @@ function parse(path: string, text: string, directory: string) {
     if (titleLine === -1 && /^\uFEFF?#\s+\S/.test(value)) {
       titleLine = line
       title = value.replace(/^\uFEFF?#\s+/, "").replace(/\s+#+\s*$/, "").trim()
+    }
+    if (value.startsWith("sessionId:")) {
+      const id = value.slice("sessionId:".length).trim()
+      if (sessionId.test(id)) {
+        sessionIds.add(id)
+        linkLines.add(line)
+      }
     }
     if (!special && !task && /^PR:/i.test(value)) {
       const field = value.slice(3).trim()
@@ -58,7 +66,7 @@ function parse(path: string, text: string, directory: string) {
   if (!special && !task && (!state || /^unset$/i.test(state))) state = "Todo"
   const done = /^(done|complete|completed|closed)$/i.test(state)
   const body = lines.filter((_, i) => i !== titleLine && i !== statusLine && i !== parentLine && !linkLines.has(i)).join("\n").replace(/^(?:[ \t]*\n)+/, "")
-  return { path, title, task, special, parent, state, done, steps, body, pullRequests: [...pullRequests], pullRequestTitles }
+  return { path, title, task, special, parent, state, done, steps, body, sessionIds: [...sessionIds], pullRequests: [...pullRequests], pullRequestTitles }
 }
 
 async function entries(directory: string): Promise<Result<Dirent[]>> {

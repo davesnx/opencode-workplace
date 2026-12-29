@@ -5,7 +5,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { check, list, open } from "./documents.ts"
 import * as protocol from "./protocol.ts"
-import { planHistory } from "./sessions.ts"
 
 function success<T>(result: protocol.Result<T>): T {
   if (!result.ok) throw new Error(result.error)
@@ -31,8 +30,8 @@ test("unreadable and unlinked tasks leave valid documents usable and recover aft
   const root = await mkdtemp(join(tmpdir(), "workplace-"))
   const write = (path: string, text: string | Uint8Array) => Bun.write(join(root, path), text)
   try {
-    await write(plan, "# Example")
-    await write(task, content)
+    await write(plan, "# Example\nsessionId: ses_one\nsessionId: ses_one\n```\nsessionId: ses_example\n```")
+    await write(task, `${content}\nsessionId: ses_two`)
     await write(".workplace/status.md", "# Notes")
     const bad = ".workplace/tasks/02-bad.md"
     const missing = ".workplace/tasks/03-missing.md"
@@ -51,6 +50,10 @@ test("unreadable and unlinked tasks leave valid documents usable and recover aft
     expect(success(await check(root, ".workplace")).warnings).toContain(`${missing}: Missing Status: field`)
     expect(groups.at(-1)?.migration).toBe("")
     const opened = success(await open(root, plan))
+    expect(opened.sessionIds).toEqual(["ses_one"])
+    expect(opened.body).toBe("```\nsessionId: ses_example\n```")
+    expect(opened.tasks[0].sessionIds).toEqual(["ses_two"])
+    expect(protocol.parseOpen({ ...opened, sessionIds: ["ses_../bad"] }, plan).ok).toBe(false)
     expect(opened.warnings).toEqual(result.warnings)
     expect(opened).toStrictEqual(JSON.parse(JSON.stringify(opened)))
     expect(protocol.parseOpen(opened, plan)).toEqual(protocol.ok(opened))
@@ -120,7 +123,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   const signal = { Connect() {}, Fire() {}, Version() { return 1 } }
   const connect = mock()
   const panel = mock()
-  const parent = { ...base, path: plan, absolutePath: `/project/${plan}`, title, tasks: [child], steps: [{ done: true }],
+  const parent = { ...base, path: plan, absolutePath: `/project/${plan}`, title, sessionIds: ["ses_plan"],
+    tasks: [{ ...child, sessionIds: ["ses_plan", "ses_edit"] }], steps: [{ done: true }],
     blocks: [{ kind: "text", heading: 0, spans: [{ text: base.body }] },
       { kind: "list", children: [{ kind: "item", marker: true, children: [
         { kind: "text", heading: 0, spans: [{ text: "Finished", bold: true }] },
@@ -139,19 +143,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
     Open: mock(),
     OnEvent: () => ({ Connect: connect }),
     RequestAsync: async (_method: string, path: string) => {
-      if (path === "/api/location") return { ok: true, json: { directory: "/project", project: { id: "project" } } }
-      if (path.startsWith("/api/session?project=project&")) return { ok: true, json: {
-        cursor: {}, data: ["edit", "other", "read"].map(title => ({
-          id: `ses_${title}`, title, time: { updated: 1 }, location: { directory: "/linked" },
-        })),
-      } }
-      if (path.includes("ses_edit") && !path.includes("cursor=")) return { ok: true, json: { cursor: { next: "older" }, data: [
-        { type: "location-switched", previous: { projectID: "project", location: { directory: "/project" } } },
-      ] } }
-      const part = path.includes("ses_edit")
-        ? { name: "patch", state: { status: "completed", input: {}, metadata: { files: [{ file: task }] } } }
-        : { name: path.includes("ses_read") ? "workplace_open" : "read", state: { status: "completed", input: { path: plan } } }
-      return { ok: true, json: { cursor: {}, data: [{ type: "assistant", content: [{ type: "tool", ...part }] }] } }
+      expect(path).toBe("/api/plugin")
+      return { ok: true, json: [] }
     },
     RpcAsync: async (_: string, method: string, input: { path?: string }) => {
       if (method === "open") expect(input).toHaveProperty("format", "blocks")
@@ -192,8 +185,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
   expect(overrides).toContainEqual({ kind: "2:Steps" })
   expect(JSON.stringify(overrides)).toContain("false:ts:- [x] literal")
   const js = new Bun.Transpiler({ loader: "ts" }).transformSync(src.slice(src.indexOf("const components")).replace("export default ", ""))
-  new Function("plugin", "task", "ui", "protocol", "markdown", "planHistory", js)(
-    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown, planHistory,
+  new Function("plugin", "task", "ui", "protocol", "markdown", js)(
+    { defineWindow: (f: (context: typeof ctx) => void) => f(ctx) }, runtime, ui, protocol, markdown,
   )
   const view = panel.mock.calls[0][0]
   const bodies = new Map<string, unknown>()
@@ -268,8 +261,8 @@ test("the panel retries cold starts and refreshes a changed parent while reading
       render().find((o: { key?: string }) => o.key === "plan-sessions").onPress()
       await job
       expect(server.OpenAsync.mock.calls[0][0].items).toEqual([
-        { id: "ses_edit", title: "edit", detail: "Edited" },
-        { id: "ses_read", title: "read", detail: "Read" },
+        { id: "ses_plan", title: "First", detail: "ses_plan" },
+        { id: "ses_edit", title: "Child", detail: "ses_edit" },
       ])
       expect(server.Open).toHaveBeenCalledWith({ sessionId: "ses_edit", server: "remote" })
       const nodes = render()
@@ -338,9 +331,12 @@ test("shared watchers recover both subscribers and cancel retries on disposal", 
         skill: { transform: async edit => edit({ add: skill => expect(skill.content).toContain("`.workplace`") }) },
         tool: { transform: async edit => edit({ add: tool => tools.set(tool.name, tool) }) },
       }))
-      expect(JSON.parse((await tools.get("workplace_list")!.execute({})).content).root).toBe(join(import.meta.dir, ".workplace"))
-      expect(JSON.parse((await tools.get("workplace_check")!.execute({})).content).warnings).toBeArray()
-      expect(JSON.parse((await tools.get("workplace_open")!.execute({ path: "../outside.md" })).content).ok).toBe(false)
+      const context = { sessionID: `ses_${name}` }
+      expect(JSON.parse((await tools.get("workplace_list")!.execute({}, context)).content)).toMatchObject({
+        root: join(import.meta.dir, ".workplace"), sessionId: context.sessionID,
+      })
+      expect(JSON.parse((await tools.get("workplace_check")!.execute({}, context)).content).warnings).toBeArray()
+      expect(JSON.parse((await tools.get("workplace_open")!.execute({ path: "../outside.md" }, context)).content).ok).toBe(false)
       const methods = register.mock.calls[0][1]
       const path = ".workplace/plans/sample-offline-reading.md"
       const opened = success(protocol.parseOpen(JSON.parse(JSON.stringify(await methods.open({ path, format: "blocks" }))), path))
